@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-11-28T23:08:56.284Z",
+  "savedAt": "2026-11-28T23:14:26.309Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -546,9 +546,9 @@
       "provider": "zai",
       "model": "glm-4.7-flash",
       "count": 9,
-      "errors": 5,
-      "lastUsed": "2026-11-28T23:08:48.566Z",
-      "lastStatus": 500,
+      "errors": 6,
+      "lastUsed": "2026-11-28T23:14:10.007Z",
+      "lastStatus": "error",
       "skips": 5,
       "lastSkipReason": "UPSTREAM_DEGRADED · HTTP 500",
       "lastSkipAt": "2026-11-28T23:08:48.567Z"
