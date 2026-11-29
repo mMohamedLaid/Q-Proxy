@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-11-29T05:43:57.428Z",
+  "savedAt": "2026-11-29T05:48:57.430Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -15,12 +15,9 @@
     }
   },
   "literouterPremiumKeyState": [],
-  "literouterFreeModelCursor": {
-    "deepseek-v4.1-flash-cheap:free": 0,
-    "deepseek-v4.1-flash:free": 0
-  },
-  "literouterLastResetDay": "2026-11-27",
-  "literouterRotationIndex": 418,
+  "literouterFreeModelCursor": {},
+  "literouterLastResetDay": "2026-11-28",
+  "literouterRotationIndex": 419,
   "literouterPremiumRotationIndex": 0,
   "openrouterKeyState": [
     {
@@ -435,10 +432,10 @@
     "nvidia|z-ai/glm-5.3-flash": {
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
-      "count": 559,
+      "count": 560,
       "errors": 442,
-      "lastUsed": "2026-11-29T05:43:37.168Z",
-      "lastStatus": 504,
+      "lastUsed": "2026-11-29T05:47:22.050Z",
+      "lastStatus": "ok",
       "skips": 68,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
       "lastSkipAt": "2026-11-28T14:59:50.965Z"
@@ -457,9 +454,9 @@
     "literouter|deepseek-v4-pro-cheap:free": {
       "provider": "literouter",
       "model": "deepseek-v4-pro-cheap:free",
-      "count": 6,
+      "count": 7,
       "errors": 5,
-      "lastUsed": "2026-11-27T19:22:57.192Z",
+      "lastUsed": "2026-11-29T05:46:09.470Z",
       "lastStatus": "ok",
       "skips": 0,
       "lastSkipReason": null,
@@ -546,8 +543,8 @@
       "provider": "zai",
       "model": "glm-4.7-flash",
       "count": 9,
-      "errors": 6,
-      "lastUsed": "2026-11-28T23:14:10.007Z",
+      "errors": 7,
+      "lastUsed": "2026-11-29T05:45:45.811Z",
       "lastStatus": "error",
       "skips": 5,
       "lastSkipReason": "UPSTREAM_DEGRADED · HTTP 500",
