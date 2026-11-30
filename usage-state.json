@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-11-30T10:04:32.414Z",
+  "savedAt": "2026-11-30T10:07:32.421Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -322,34 +322,34 @@
       "source": "catalog",
       "since": "2026-11-28T04:07:25.620Z"
     },
-    "literouter|kimi-k2.7-code-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"kimi-k2.7-code-cheap:free\" is no longer listed, but \"kimi-k2.7-code-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-11-29T10:07:26.123Z"
-    },
     "literouter|magistral-small:free": {
       "kind": "gone",
       "detail": "no longer in literouter's live model list",
       "source": "catalog",
       "since": "2026-11-29T22:07:26.520Z"
     },
-    "literouter|glm-5.4-cheap:free": {
+    "literouter|qwen3.8-flash-cheap:free": {
       "kind": "turned-paid",
-      "detail": "\"glm-5.4-cheap:free\" is no longer listed, but \"glm-5.4-cheap\" is — it now costs credits",
+      "detail": "\"qwen3.8-flash-cheap:free\" is no longer listed, but \"qwen3.8-flash-cheap\" is — it now costs credits",
       "source": "catalog",
-      "since": "2026-11-30T04:07:25.626Z"
+      "since": "2026-11-30T10:07:26.425Z"
+    },
+    "literouter|qwen3.8-flash:free": {
+      "kind": "turned-paid",
+      "detail": "\"qwen3.8-flash:free\" is no longer listed, but \"qwen3.8-flash\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-11-30T10:07:26.425Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-11-30T04:07:23.958Z",
-    "zai": "2026-11-30T04:07:24.303Z",
-    "google": "2026-11-30T04:07:24.452Z",
-    "openrouter": "2026-11-30T04:07:24.936Z",
-    "literouter": "2026-11-30T04:07:25.626Z",
-    "amd": "2026-11-30T04:07:27.017Z",
-    "groq": "2026-11-30T04:07:26.202Z",
-    "crowllm": "2026-11-30T04:07:27.091Z"
+    "nvidia": "2026-11-30T10:07:23.908Z",
+    "zai": "2026-11-30T10:07:24.335Z",
+    "google": "2026-11-30T10:07:24.550Z",
+    "openrouter": "2026-11-30T10:07:25.323Z",
+    "literouter": "2026-11-30T10:07:26.425Z",
+    "amd": "2026-11-30T10:07:27.325Z",
+    "groq": "2026-11-30T10:07:26.698Z",
+    "crowllm": "2026-11-30T10:07:27.441Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
@@ -916,13 +916,13 @@
     "zai|glm-4.6v-flash": {
       "provider": "zai",
       "model": "glm-4.6v-flash",
-      "count": 2,
-      "errors": 18,
-      "lastUsed": "2026-11-30T10:04:23.202Z",
+      "count": 3,
+      "errors": 46,
+      "lastUsed": "2026-11-30T10:07:17.458Z",
       "lastStatus": 429,
-      "skips": 18,
+      "skips": 46,
       "lastSkipReason": "RATE_LIMIT · HTTP 429",
-      "lastSkipAt": "2026-11-30T10:04:23.203Z"
+      "lastSkipAt": "2026-11-30T10:07:17.459Z"
     },
     "amd|Clef": {
       "provider": "amd",
