@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-11-30T07:27:31.427Z",
+  "savedAt": "2026-11-30T10:04:32.414Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -917,12 +917,12 @@
       "provider": "zai",
       "model": "glm-4.6v-flash",
       "count": 2,
-      "errors": 14,
-      "lastUsed": "2026-11-28T21:08:03.332Z",
+      "errors": 18,
+      "lastUsed": "2026-11-30T10:04:23.202Z",
       "lastStatus": 429,
-      "skips": 14,
+      "skips": 18,
       "lastSkipReason": "RATE_LIMIT · HTTP 429",
-      "lastSkipAt": "2026-11-28T21:08:03.332Z"
+      "lastSkipAt": "2026-11-30T10:04:23.203Z"
     },
     "amd|Clef": {
       "provider": "amd",
