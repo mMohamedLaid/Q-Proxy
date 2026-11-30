@@ -213,6 +213,7 @@
     "status": "active",
     "limitType": "unlimited",
     "tpmLimit": 32000000,
+    "maxTokens": 32000,
     "timeoutMs": 1200000
   },
   "kimi-k3.1-pro-nv": {
