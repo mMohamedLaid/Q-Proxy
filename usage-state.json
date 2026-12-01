@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-01T19:25:46.605Z",
+  "savedAt": "2026-12-01T19:31:16.606Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -462,9 +462,9 @@
     "nvidia|z-ai/glm-5.3-flash": {
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
-      "count": 603,
+      "count": 605,
       "errors": 453,
-      "lastUsed": "2026-12-01T19:25:33.995Z",
+      "lastUsed": "2026-12-01T19:29:43.177Z",
       "lastStatus": "ok",
       "skips": 69,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
@@ -1917,6 +1917,17 @@
       "count": 1,
       "errors": 0,
       "lastUsed": "2026-11-27T20:43:32.826Z",
+      "lastStatus": "ok",
+      "skips": 0,
+      "lastSkipReason": null,
+      "lastSkipAt": null
+    },
+    "crowllm|z-ai/glm-5.3:free": {
+      "provider": "crowllm",
+      "model": "z-ai/glm-5.3:free",
+      "count": 1,
+      "errors": 0,
+      "lastUsed": "2026-12-01T19:27:08.615Z",
       "lastStatus": "ok",
       "skips": 0,
       "lastSkipReason": null,
