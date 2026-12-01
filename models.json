@@ -1211,5 +1211,13 @@
     "reasoning": {},
     "status": "active",
     "limitType": "rate-limited"
+  },
+  "z-ai-glm-5.3-free-cr": {
+    "model": "z-ai/glm-5.3:free",
+    "provider": "crowllm",
+    "reasoningSchema": null,
+    "reasoning": {},
+    "status": "active",
+    "limitType": "rate-limited"
   }
 }
