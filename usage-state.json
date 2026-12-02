@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-01T21:45:16.857Z",
+  "savedAt": "2026-12-02T03:44:48.373Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -352,43 +352,19 @@
       "source": "catalog",
       "since": "2026-12-01T09:44:48.268Z"
     },
-    "literouter|qwen3.8-27b:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-01T09:44:48.268Z"
-    },
-    "literouter|minimax-m2.7:free": {
-      "kind": "turned-paid",
-      "detail": "\"minimax-m2.7:free\" is no longer listed, but \"minimax-m2.7\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-01T15:44:48.376Z"
-    },
     "openrouter|particle-ai/particle-1:free": {
       "kind": "turned-paid",
       "detail": "\"particle-ai/particle-1:free\" is no longer listed, but \"particle-ai/particle-1\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-01T21:44:47.375Z"
-    },
-    "literouter|deepseek-v4-pro-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-v4-pro-cheap:free\" is no longer listed, but \"deepseek-v4-pro-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-01T21:44:48.172Z"
-    },
-    "literouter|qwen3.6-27b:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-01T21:44:48.172Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-01T21:44:46.017Z",
-    "zai": "2026-12-01T21:44:46.510Z",
-    "google": "2026-12-01T21:44:46.678Z",
-    "openrouter": "2026-12-01T21:44:47.375Z",
-    "literouter": "2026-12-01T21:44:48.172Z",
+    "nvidia": "2026-12-02T03:44:46.011Z",
+    "zai": "2026-12-02T03:44:46.344Z",
+    "google": "2026-12-02T03:44:46.488Z",
+    "openrouter": "2026-12-02T03:44:47.477Z",
+    "literouter": "2026-12-02T03:44:48.369Z",
     "amd": "2026-12-01T21:44:49.156Z",
     "groq": "2026-12-01T21:44:48.360Z",
     "crowllm": "2026-12-01T21:44:49.252Z"
