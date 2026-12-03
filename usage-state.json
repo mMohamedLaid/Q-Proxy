@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-03T21:41:56.074Z",
+  "savedAt": "2026-12-03T21:44:56.075Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -376,18 +376,6 @@
       "source": "catalog",
       "since": "2026-12-03T09:44:49.674Z"
     },
-    "literouter|qwen3.6-27b:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-03T15:44:48.576Z"
-    },
-    "literouter|glm-5.2-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"glm-5.2-cheap:free\" is no longer listed, but \"glm-5.2-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-03T15:44:48.576Z"
-    },
     "literouter|kimi-k2.7-code-cheap:free": {
       "kind": "turned-paid",
       "detail": "\"kimi-k2.7-code-cheap:free\" is no longer listed, but \"kimi-k2.7-code-cheap\" is — it now costs credits",
@@ -400,40 +388,28 @@
       "source": "catalog",
       "since": "2026-12-03T15:44:48.576Z"
     },
-    "literouter|kimi-k2.6-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"kimi-k2.6-cheap:free\" is no longer listed, but \"kimi-k2.6-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-03T15:44:48.576Z"
-    },
-    "literouter|glm-5.1-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"glm-5.1-cheap:free\" is no longer listed, but \"glm-5.1-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-03T15:44:48.576Z"
-    },
     "literouter|glm-5.4-cheap:free": {
       "kind": "turned-paid",
       "detail": "\"glm-5.4-cheap:free\" is no longer listed, but \"glm-5.4-cheap\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-03T15:44:48.576Z"
     },
-    "literouter|qwen3.8-27b:free": {
+    "literouter|qwen3-coder-next:free": {
       "kind": "turned-paid",
-      "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
+      "detail": "\"qwen3-coder-next:free\" is no longer listed, but \"qwen3-coder-next\" is — it now costs credits",
       "source": "catalog",
-      "since": "2026-12-03T15:44:48.576Z"
+      "since": "2026-12-03T21:44:48.273Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-03T15:44:46.008Z",
-    "zai": "2026-12-03T15:44:46.493Z",
-    "google": "2026-12-03T15:44:46.833Z",
-    "openrouter": "2026-12-03T15:44:47.579Z",
-    "literouter": "2026-12-03T15:44:48.576Z",
-    "amd": "2026-12-03T15:44:49.759Z",
-    "groq": "2026-12-03T15:44:48.863Z",
-    "crowllm": "2026-12-03T15:44:49.894Z"
+    "nvidia": "2026-12-03T21:44:46.007Z",
+    "zai": "2026-12-03T21:44:46.257Z",
+    "google": "2026-12-03T21:44:46.675Z",
+    "openrouter": "2026-12-03T21:44:47.468Z",
+    "literouter": "2026-12-03T21:44:48.273Z",
+    "amd": "2026-12-03T21:44:49.217Z",
+    "groq": "2026-12-03T21:44:48.537Z",
+    "crowllm": "2026-12-03T21:44:49.344Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
@@ -516,9 +492,9 @@
     "nvidia|z-ai/glm-5.3-flash": {
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
-      "count": 693,
+      "count": 694,
       "errors": 464,
-      "lastUsed": "2026-12-03T21:41:55.172Z",
+      "lastUsed": "2026-12-03T21:42:41.859Z",
       "lastStatus": "ok",
       "skips": 70,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
