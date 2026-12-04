@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-04T15:05:59.298Z",
+  "savedAt": "2026-12-04T15:18:59.333Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -504,9 +504,9 @@
     "nvidia|z-ai/glm-5.3-flash": {
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
-      "count": 746,
+      "count": 747,
       "errors": 465,
-      "lastUsed": "2026-12-04T15:05:54.430Z",
+      "lastUsed": "2026-12-04T15:18:50.155Z",
       "lastStatus": "ok",
       "skips": 70,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
