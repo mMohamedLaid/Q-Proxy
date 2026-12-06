@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-05T23:35:35.481Z",
+  "savedAt": "2026-12-06T03:45:05.900Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -323,10 +323,10 @@
       "since": "2026-11-28T04:07:25.620Z"
     },
     "literouter|deepseek-v3.1-stable:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
+      "kind": "turned-paid",
+      "detail": "\"deepseek-v3.1-stable:free\" is no longer listed, but \"deepseek-v3.1-stable\" is — it now costs credits",
       "source": "catalog",
-      "since": "2026-12-05T03:44:47.675Z"
+      "since": "2026-12-06T03:44:48.177Z"
     },
     "literouter|deepseek-v4-pro-stable:free": {
       "kind": "turned-paid",
@@ -370,34 +370,40 @@
       "source": "catalog",
       "since": "2026-12-04T09:44:48.274Z"
     },
-    "literouter|deepseek-v3.1:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-12-05T03:44:47.675Z"
-    },
     "literouter|deepseek-v4-pro-cheap:free": {
       "kind": "turned-paid",
       "detail": "\"deepseek-v4-pro-cheap:free\" is no longer listed, but \"deepseek-v4-pro-cheap\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-05T15:44:49.276Z"
     },
-    "literouter|qwen3.8-27b:free": {
+    "literouter|glm-5.2-cheap:free": {
       "kind": "turned-paid",
-      "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
+      "detail": "\"glm-5.2-cheap:free\" is no longer listed, but \"glm-5.2-cheap\" is — it now costs credits",
       "source": "catalog",
-      "since": "2026-12-05T21:44:48.576Z"
+      "since": "2026-12-06T03:44:48.177Z"
+    },
+    "literouter|glm-5.3-cheap:free": {
+      "kind": "turned-paid",
+      "detail": "\"glm-5.3-cheap:free\" is no longer listed, but \"glm-5.3-cheap\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-06T03:44:48.177Z"
+    },
+    "literouter|glm-5.1-cheap:free": {
+      "kind": "turned-paid",
+      "detail": "\"glm-5.1-cheap:free\" is no longer listed, but \"glm-5.1-cheap\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-06T03:44:48.177Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-05T21:44:46.010Z",
-    "zai": "2026-12-05T21:44:46.415Z",
-    "google": "2026-12-05T21:44:46.567Z",
-    "openrouter": "2026-12-05T21:44:47.270Z",
-    "literouter": "2026-12-05T21:44:48.576Z",
-    "amd": "2026-12-05T21:44:49.655Z",
-    "groq": "2026-12-05T21:44:48.864Z",
-    "crowllm": "2026-12-05T21:44:49.715Z"
+    "nvidia": "2026-12-06T03:44:46.010Z",
+    "zai": "2026-12-06T03:44:46.528Z",
+    "google": "2026-12-06T03:44:46.689Z",
+    "openrouter": "2026-12-06T03:44:47.369Z",
+    "literouter": "2026-12-06T03:44:48.177Z",
+    "amd": "2026-12-06T03:44:49.372Z",
+    "groq": "2026-12-06T03:44:48.464Z",
+    "crowllm": "2026-12-06T03:44:49.441Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
