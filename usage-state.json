@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-06T14:07:06.517Z",
+  "savedAt": "2026-12-06T15:45:06.771Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -383,33 +383,39 @@
       "since": "2026-12-06T09:44:48.572Z"
     },
     "literouter|qwen3.8-flash-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.8-flash-cheap:free\" is no longer listed, but \"qwen3.8-flash-cheap\" is — it now costs credits",
+      "kind": "gone",
+      "detail": "no longer in literouter's live model list",
       "source": "catalog",
-      "since": "2026-12-06T09:44:48.572Z"
-    },
-    "literouter|qwen3.8-flash:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.8-flash:free\" is no longer listed, but \"qwen3.8-flash\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-06T09:44:48.572Z"
+      "since": "2026-12-06T15:44:48.375Z"
     },
     "literouter|minimax-m2.7:free": {
       "kind": "turned-paid",
       "detail": "\"minimax-m2.7:free\" is no longer listed, but \"minimax-m2.7\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-06T09:44:48.572Z"
+    },
+    "literouter|qwen3.8-27b:free": {
+      "kind": "turned-paid",
+      "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-06T15:44:48.375Z"
+    },
+    "crowllm|caw/glm-5.3-flash-thinking:free": {
+      "kind": "gone",
+      "detail": "no longer in crowllm's live model list",
+      "source": "catalog",
+      "since": "2026-12-06T15:44:49.535Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-06T09:44:46.011Z",
-    "zai": "2026-12-06T09:44:46.551Z",
-    "google": "2026-12-06T09:44:46.724Z",
-    "openrouter": "2026-12-06T09:44:47.375Z",
-    "literouter": "2026-12-06T09:44:48.572Z",
-    "amd": "2026-12-06T09:44:49.573Z",
-    "groq": "2026-12-06T09:44:48.743Z",
-    "crowllm": "2026-12-06T09:44:49.650Z"
+    "nvidia": "2026-12-06T15:44:46.069Z",
+    "zai": "2026-12-06T15:44:46.426Z",
+    "google": "2026-12-06T15:44:46.606Z",
+    "openrouter": "2026-12-06T15:44:47.368Z",
+    "literouter": "2026-12-06T15:44:48.375Z",
+    "amd": "2026-12-06T15:44:49.428Z",
+    "groq": "2026-12-06T15:44:48.571Z",
+    "crowllm": "2026-12-06T15:44:49.535Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
