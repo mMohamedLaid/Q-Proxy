@@ -9,6 +9,7 @@
 // controls, grouped warnings, the API-call panel and the model tester.
 // jsdom has no layout engine: this checks behaviour and DOM state, not looks.
 'use strict';
+process.env.LITEROUTER_COOLDOWN_MS = "0";   // the real 8 s Literouter gap would stall tests that call one key back to back
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -40,6 +41,7 @@ function stageProject() {
   // from the Admin panel and those models get renamed or removed, so the staged copy gets its own fixed copies of them.
   const stagedModels = JSON.parse(fs.readFileSync(path.join(dir, 'models.json'), 'utf8'));
   stagedModels['kimi-k3-nv'] = { model: 'moonshotai/kimi-k3', provider: 'nvidia', status: 'active', limitType: 'rate-limited', ignoreCatalog: true, reasoningSchema: 'reasoning-effort-select', reasoningFieldOptions: { reasoning_effort: ['low', 'high', 'max'] }, reasoning: { reasoning_effort: 'max' } };
+  stagedModels['gemma-4-31b-nv'] = { model: 'google/gemma-4-31b-it', provider: 'nvidia', status: 'active', limitType: 'rate-limited', timeoutMs: 30000, reasoning: { enable_thinking: true }, reasoningSchema: 'chat-template-thinking-toggle' };
   stagedModels['glm-5.3-nv'] = { model: 'z-ai/glm-5.3', provider: 'nvidia', status: 'active', limitType: 'unlimited', timeoutMs: 1800000, retryAsUnlimited: true, maxTokens: 32000 };
   fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify(stagedModels, null, 2));
   fs.cpSync(path.join(ROOT, 'public'), path.join(dir, 'public'), { recursive: true });
@@ -179,6 +181,15 @@ async function main() {
     const resTxt = d.getElementById('tester-results').textContent;
     check('tester rows carry a verdict', /works|ok|no text|fail|quota|auth|not found|rate/i.test(resTxt), resTxt.slice(0, 120));
 
+    // ── 4a. usage under each model: shared key pool (collapsed x/50, switchable) and clear Google meters ──
+    {
+      const kp = d.querySelector('details.kp[data-kp="openrouter"]');
+      check('OpenRouter models show their shared count collapsed as "x / 50"', !!kp && !kp.open && /\d+\s*\/\s*50/.test(kp.querySelector('summary').textContent), kp && kp.querySelector('summary').textContent);
+      check('opening it lists every key with a "use this key" button on the ones not in use', !!kp && kp.querySelectorAll('.kp-row').length >= 1 && kp.querySelectorAll('.kp-now').length === 1);
+      const gm = d.querySelector('.gm-wrap .gm');
+      check('Google usage is shown as labelled meters (RPM / TPM / RPD) with used in bold and the limit after it', !!gm && /RPM|TPM|RPD/.test(gm.textContent) && !!gm.querySelector('.gm-v b'), gm && gm.textContent);
+      check('no "keys have room" / strike-through wording any more', !/keys have room/.test(d.body.textContent));
+    }
     // ── 4b. "Test this config" button on a hop ──
     const editBtn = d.querySelector('.edit-btn[data-edit="gemma-4-31b-nv"]');
     check('Models list has an Edit button for a model with reasoning controls', !!editBtn);
@@ -650,6 +661,17 @@ else:
     w = dom.window; d = w.document;
     check('?key= signs in', !!(await until(() => d.getElementById('dashboard').hidden === false)));
     check('?key= is removed from the address bar', !/key=/.test(w.location.search), w.location.href);
+    // Collapsible sections, "Most used" and the model list's "show more"
+    await until(() => d.querySelectorAll('#providers .provider-group').length > 0);
+    const secState = (k) => { const s = d.querySelector(`section[data-collapse="${k}"]`); return s && s.querySelector(':scope > .sec-body') ? s.querySelector(':scope > .sec-body').hidden : null; };
+    check('Model tester, Defaults and Reasoning schemas start collapsed', secState('tester') === true && secState('defaults') === true && secState('schemas') === true, [secState('tester'), secState('defaults'), secState('schemas')].join());
+    click(w, d.querySelector('section[data-collapse="defaults"] > .section-head'));
+    check('clicking a collapsed section\'s header opens it, and its inner elements are still the same ones (id kept)', secState('defaults') === false && !!d.getElementById('defaults-body'));
+    click(w, d.querySelector('section[data-collapse="defaults"] > .section-head'));
+    check('clicking the header again collapses it', secState('defaults') === true);
+    const qu = d.querySelectorAll('#quick-usage .quick-usage-item');
+    check('Most used: only the first line is visible, the rest sit in a folded block with a "Show N more" button', qu.length < 2 || (d.querySelector('.qu-rest') && d.querySelector('.qu-rest').hidden && /^Show \d+ more$/.test(d.querySelector('.qu-more').textContent)), String(qu.length));
+    if (d.querySelector('.qu-more')) { click(w, d.querySelector('.qu-more')); check('Most used: "Show N more" unfolds the rest and the button turns into "Show fewer"', d.querySelector('.qu-rest').hidden === false && d.querySelector('.qu-more').textContent === 'Show fewer'); }
     dom.window.close();
 
     // ── 11. Stay signed in unticked: nothing stored; Sign out clears ──
@@ -901,14 +923,22 @@ else:
         await fetch(BASE + '/admin/api/model-card?provider=nvidia&model=zz%2Fui-card', { method: 'DELETE', headers: { 'X-Admin-Key': KEY } });
         try { fs.unlinkSync(path.join(dir, 'model-cards.json')); } catch (_) {}
       }
-      // section guide
-      click(w, d.getElementById('sg-menu'));
+      // section guide (side panel)
+      await until(() => d.querySelectorAll('#sg-list button').length >= 4, 5000, 100);
       const sgBtns = d.querySelectorAll('#sg-list button').length;
-      check('section guide: the menu lists the page sections and opens', d.getElementById('section-guide').classList.contains('open') && sgBtns >= 4, 'buttons=' + sgBtns);
+      check('section guide: the side panel lists the page sections', !d.getElementById('section-guide').hidden && sgBtns >= 4, 'buttons=' + sgBtns);
+      check('section guide: on a window narrower than 1100px it starts folded, with the tab showing', !d.getElementById('section-guide').classList.contains('open') && !d.getElementById('sg-tab').hidden);
+      click(w, d.getElementById('sg-tab'));
+      check('section guide: opening it docks the panel and the page makes room for it', d.getElementById('section-guide').classList.contains('open') && d.body.classList.contains('sg-docked'));
+      check('section guide: no arrow buttons left, only the list', !d.getElementById('sg-up') && !d.getElementById('sg-down') && !d.getElementById('sg-menu'));
       let scrolled = null; const logsSec = d.getElementById('logs-view').closest('section'); logsSec.scrollIntoView = () => { scrolled = true; };
       const logBtn = [...d.querySelectorAll('#sg-list button')].find(b => /^Logs$/.test(b.textContent.trim()));
       if (logBtn) click(w, logBtn);
-      check('section guide: picking a section jumps to it and closes the menu', scrolled === true && !d.getElementById('section-guide').classList.contains('open'));
+      check('section guide: picking a section jumps to it and highlights it', scrolled === true && !!logBtn && logBtn.classList.contains('on'));
+      click(w, d.getElementById('sg-close'));
+      check('section guide: the close button folds the panel into a tab and gives the page its width back', !d.getElementById('section-guide').classList.contains('open') && !d.body.classList.contains('sg-docked') && !d.getElementById('sg-tab').hidden);
+      click(w, d.getElementById('sg-tab'));
+      check('section guide: the tab opens it again', d.getElementById('section-guide').classList.contains('open') && d.getElementById('sg-tab').hidden);
       // logs: 12+ requests, grouped; only the newest 10 are fully open, older ones show a short preview
       fs.writeFileSync(scenFile, JSON.stringify({ mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} } }));
       for (let i = 0; i < 13; i++) await (await fetch(BASE + '/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer testkey' }, body: JSON.stringify({ model: 'glm-5.3-nv', messages: [{ role: 'user', content: 'p' + i }] }) })).text();

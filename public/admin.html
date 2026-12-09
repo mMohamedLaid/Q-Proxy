@@ -265,6 +265,25 @@
   .sync-tier > summary::before { content: '▸'; color: var(--text-faint); font-size: 10px; transition: transform .12s; }
   .sync-tier[open] > summary::before { transform: rotate(90deg); }
   .sync-tier-count { font-size: 10px; background: rgba(255,255,255,.07); border-radius: 999px; padding: 0 7px; color: var(--text); }
+  .gm-wrap { display: grid; gap: 8px; }
+  .gm-key { display: grid; gap: 3px; }
+  .gm-name { font-size: 10px; color: var(--text-faint); letter-spacing: .03em; }
+  .gm { display: grid; grid-template-columns: 34px 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+  .gm-l { color: var(--text-faint); font-size: 10px; letter-spacing: .06em; }
+  .gm-bar { height: 6px; border-radius: 3px; background: var(--border, #2a2a33); overflow: hidden; }
+  .gm-bar i { display: block; height: 100%; background: var(--accent, #7c6cf0); }
+  .gm-v { font-variant-numeric: tabular-nums; color: var(--text-faint); }
+  .gm-v b { color: var(--text, #eee); font-size: 13px; }
+  .gm-v small { font-size: 10px; }
+  .kp > summary { cursor: pointer; list-style: none; display: flex; gap: 8px; align-items: baseline; }
+  .kp > summary::-webkit-details-marker { display: none; }
+  .kp > summary::after { content: '▾'; color: var(--text-faint); margin-left: auto; }
+  .kp[open] > summary::after { content: '▴'; }
+  .kp-key, .kp-kind { color: var(--text-faint); font-size: 10px; }
+  .kp-row { display: grid; grid-template-columns: minmax(80px, 1fr) 70px auto auto; gap: 8px; align-items: center; margin-top: 5px; font-size: 11px; }
+  .kp-row.kp-on .kp-name { color: var(--text, #eee); }
+  .kp-now { color: var(--accent, #7c6cf0); font-size: 10px; }
+  .kp-pick { padding: 1px 8px; font-size: 10px; }
   .sync-tier-hint { color: var(--text-faint); font-size: 10px; }
   .sync-tier > .sync-items { padding: 4px 10px 10px; }
   .sync-item-wrap { flex: 0 1 auto; }
@@ -388,15 +407,40 @@
   .tier-chip.paid { background: rgba(255,120,90,.18); color: var(--broken); }
   .am-list { columns: 2 280px; font-family: var(--font-mono); font-size: 11px; padding: 4px 10px 8px; }
   .am-list div { break-inside: avoid; padding: 1px 0; word-break: break-all; }
-  #section-guide { position: fixed; right: 12px; top: 50%; transform: translateY(-50%); z-index: 40; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-  #section-guide .sg-btn { width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--border); background: rgba(20,26,36,.92); color: var(--text); cursor: pointer; font-size: 14px; line-height: 1; }
-  #section-guide .sg-btn:hover { border-color: var(--accent, #2BA89E); }
-  #section-guide .sg-list { display: none; flex-direction: column; background: rgba(20,26,36,.97); border: 1px solid var(--border); border-radius: 10px; padding: 6px; max-height: 70vh; overflow-y: auto; min-width: 170px; }
-  #section-guide.open .sg-list { display: flex; }
-  #section-guide .sg-list button { text-align: left; background: none; border: 0; color: var(--text-dim); padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 12px; }
-  #section-guide .sg-list button:hover { background: rgba(255,255,255,.06); color: var(--text); }
-  #section-guide .sg-list button.on { color: var(--text); font-weight: 600; background: rgba(43,168,158,.18); }
-  @media (max-width: 700px) { #section-guide { top: auto; bottom: 14px; transform: none; } }
+  /* collapsible sections (Model tester, Defaults, Reasoning schemas) */
+  section[data-collapse] > .section-head { cursor: pointer; user-select: none; }
+  section[data-collapse].collapsed > .section-head { margin-bottom: 0; }
+  .sec-toggle { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 13px; width: 22px; padding: 0; margin-right: 4px; }
+  section[data-collapse] > .section-head h2 { display: inline; }
+  .sec-body[hidden] { display: none; }
+  /* Most used: first row, the rest folded */
+  .qu-rest { display: grid; gap: 8px; }
+  .qu-rest[hidden] { display: none; }
+  .qu-more { justify-self: start; margin-top: 8px; font-size: 12px; padding: 5px 10px; }
+  /* Model cards: first row, then "show more rows" */
+  .cards-more { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 16px 14px; font-size: 12px; color: var(--text-faint); }
+  .cards-more select { font-size: 12px; padding: 3px 6px; }
+  .cards-more button { font-size: 12px; padding: 5px 10px; }
+  .model-card.cap-hidden { display: none; }
+  section, #providers .provider-group { scroll-margin-top: 12px; }
+  /* room below the last section, so the section guide can bring even the bottom sections to the top of the window */
+  #dashboard::after { content: ''; display: block; height: 90vh; }
+  /* Section guide: a side panel listing every section, the one you are in highlighted. Docked on wide windows (the page makes room
+     for it), a slide-over drawer on narrow ones. The little tab at the edge folds it away. The Logs view keeps its own arrows. */
+  #section-guide { position: fixed; left: 0; top: 0; bottom: 0; width: 214px; z-index: 40; display: flex; flex-direction: column; background: rgba(14,19,27,.98); border-right: 1px solid var(--border); transform: translateX(-100%); transition: transform .18s ease; }
+  #section-guide[hidden] { display: none; }
+  #section-guide.open { transform: none; box-shadow: 6px 0 24px rgba(0,0,0,.35); }
+  #section-guide .sg-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 8px 14px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+  #section-guide .sg-list { flex: 1; overflow-y: auto; padding: 2px 8px 14px; display: flex; flex-direction: column; gap: 1px; }
+  #section-guide .sg-list button { text-align: left; background: none; border: 0; border-left: 2px solid transparent; color: var(--text-dim); padding: 6px 10px; border-radius: 0 6px 6px 0; cursor: pointer; font-size: 12.5px; line-height: 1.3; }
+  #section-guide .sg-list button:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  #section-guide .sg-list button.on { color: var(--text); font-weight: 600; background: rgba(43,168,158,.16); border-left-color: var(--accent, #4FD1C5); }
+  #section-guide .sg-close, #sg-tab { border: 1px solid var(--border); background: rgba(20,26,36,.92); color: var(--text); cursor: pointer; border-radius: 6px; font-size: 14px; line-height: 1; }
+  #section-guide .sg-close { width: 26px; height: 26px; }
+  #sg-tab { position: fixed; left: 0; top: 14px; z-index: 39; width: 30px; height: 34px; border-left: 0; border-radius: 0 8px 8px 0; }
+  #sg-tab:hover, #section-guide .sg-close:hover { border-color: var(--accent, #4FD1C5); }
+  #sg-tab[hidden] { display: none; }
+  @media (min-width: 900px) { body.sg-docked { padding-left: 214px; } body.sg-docked #section-guide { box-shadow: none; } }
   .logs-wrap { position: relative; }
   .log-jump { position: absolute; right: 14px; bottom: 10px; display: flex; flex-direction: column; gap: 4px; z-index: 3; }
   .log-jump button { width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--border); background: rgba(20,26,36,.92); color: var(--text); cursor: pointer; font-size: 14px; line-height: 1; }
@@ -652,11 +696,10 @@
 </div>
 
 <div id="dashboard" hidden>
+  <button type="button" id="sg-tab" title="Show the section list" aria-label="Show the section list" hidden>☰</button>
   <nav id="section-guide" aria-label="Jump to a section" hidden>
+    <div class="sg-head"><span>Sections</span><button type="button" class="sg-close" id="sg-close" title="Hide the section list" aria-label="Hide the section list">‹</button></div>
     <div class="sg-list" id="sg-list"></div>
-    <button type="button" class="sg-btn" id="sg-up" title="Previous section" aria-label="Previous section">↑</button>
-    <button type="button" class="sg-btn" id="sg-menu" title="Sections: pick one to jump to it" aria-label="Sections menu">☰</button>
-    <button type="button" class="sg-btn" id="sg-down" title="Next section" aria-label="Next section">↓</button>
   </nav>
   <header class="top">
     <div class="brand">
@@ -760,10 +803,13 @@
       <button type="button" class="btn-secondary" id="tool-allmodels-btn">📚 All provider models</button>
       <button type="button" class="btn-secondary" id="tool-limits-btn">✏️ Edit Google / Literouter limits</button>
       <button type="button" class="btn-secondary" id="tool-cards-btn">📄 Model cards</button>
+      <button type="button" class="btn-secondary" id="tool-gpaste-btn" title="Paste the AI Studio rate-limit table: no restart, no file to push">📋 Paste Google table</button>
+      <button type="button" class="btn-secondary" id="tool-lpaste-btn" title="Paste the Literouter model cards: no restart, no file to push">📋 Paste Literouter cards</button>
     </div>
     <div id="tool-allmodels" hidden class="tool-panel"></div>
     <div id="tool-limits" hidden class="tool-panel"></div>
     <div id="tool-cards" hidden class="tool-panel"></div>
+    <div id="tool-lpaste" hidden class="tool-panel"></div>
   </section>
 
   <section class="admin-only">
@@ -775,7 +821,7 @@
     </details>
   </section>
 
-  <section class="admin-only">
+  <section class="admin-only" data-collapse="tester" data-collapsed-default="1">
     <div class="section-head"><h2>Model tester</h2><span class="count" id="tester-count"></span></div>
     <p class="tester-help">Sends one tiny real request straight to the provider and tells you whether the model answers, needs money, or is gone. It skips your routing and fallbacks and isn't counted in your usage, but it does use one real request of that provider's quota (and its first key).</p>
     <div class="tester-row">
@@ -850,7 +896,7 @@
     </div>
   </section>
 
-  <section class="admin-only" id="defaults-section">
+  <section class="admin-only" id="defaults-section" data-collapse="defaults" data-collapsed-default="1">
     <div class="section-head"><h2>Defaults</h2><span class="count">used when a hop's own field is blank</span></div>
     <div class="acct-hint" style="margin-bottom:8px;">Blank = keep the built-in value (shown in grey). A value on a single hop always wins. The last row applies to any provider that has no row of its own, including ones you add later. To switch the NVIDIA requests/min cap off, set it above the "huge" requests/min value.</div>
     <div id="defaults-body"></div>
@@ -861,7 +907,7 @@
     </div>
   </section>
 
-  <section class="admin-only">
+  <section class="admin-only" data-collapse="schemas" data-collapsed-default="1">
     <div class="section-head">
       <h2>Reasoning schemas</h2>
       <span class="count" id="schema-count"></span>
@@ -1311,6 +1357,10 @@
       if (isLiterouterPremiumClientSide(hop)) bits.push('shared premium pool per key (not per model)');
       else if (hop.dailyCap != null && hop.dailyCap !== '') bits.push(`${n(hop.dailyCap)} requests/day per key · resets 00:00 GMT+7`);
       else bits.push('no per-model daily cap set (treated as unlimited)');
+    } else if (hop.provider === 'google' && (lastGoogleUsage.find(m => m.model === hop.model) || {}).keys?.length && (hop.rpm || hop.tpm || hop.rpd)) {
+      // the usage meters right below already show every number (used / max), so this row only adds what they don't
+      bits.push('numbers are in the meters below' + (hop.rpd ? ' · daily count resets midnight Pacific' : ''));
+      if (hop.tpmLimit) bits.push(`max request size ~${n(hop.tpmLimit)} input tokens (hop skipped if one request is bigger)`);
     } else if (hop.provider === 'google') {
       if (hop.rpm) bits.push(`${n(hop.rpm)} requests/min`);
       if (hop.tpm) bits.push(`${n(hop.tpm)} input tokens/min`);
@@ -1333,17 +1383,24 @@
     const facts = (c.facts || []).map(f => `<div>${escapeHtml(f)}</div>`).join('');
     return `<details class="hop-keys"><summary>📄 model card saved ${escapeHtml((c.savedAt || '').slice(0, 10))} · ${c.facts ? c.facts.length : 0} key lines</summary>${facts || '<div>no key lines recognised — open Model cards to read the whole text</div>'}</details>`;
   }
+  // One pool of per-key daily counts as a collapsed "x / cap" line; click it to see every key and switch which one is drained first.
+  // Every model that draws on the same pool shows the SAME number, because it is the same counter.
+  function renderKeyPool(poolId, kindNote) {
+    const p = lastKeyPools.find(x => x.id === poolId);
+    if (!p || !p.keys.length) return '';
+    const cur = p.keys[p.active] || p.keys[0];
+    const rows = p.keys.map((k, i) => {
+      const pct = Math.min(100, Math.round((k.used / k.cap) * 100));
+      return `<div class="kp-row${i === p.active ? ' kp-on' : ''}"><span class="kp-name">${escapeHtml(k.envName)}</span><span class="gm-bar"><i style="width:${pct}%"></i></span><span class="gm-v"><b>${k.used}</b> / ${k.cap}</span>${i === p.active ? '<span class="kp-now">in use</span>' : `<button type="button" class="btn-secondary kp-pick" data-pin-pool="${escapeHtml(p.id)}" data-pin-idx="${i}">use this key</button>`}</div>`;
+    }).join('');
+    return `<details class="hop-keys kp" data-kp="${escapeHtml(p.id)}"${openKeyPools.has(p.id) ? ' open' : ''}><summary><span class="gm-v"><b>${cur.used}</b> / ${cur.cap}</span> <span class="kp-key">${escapeHtml(cur.envName)}</span> <span class="kp-kind">${escapeHtml(kindNote)}</span></summary>${rows}</details>`;
+  }
   function renderHopKeyBreakdown(hop) {
+    if (hop.provider === 'openrouter') return renderKeyPool('openrouter', 'shared by all OpenRouter models');
     if (hop.provider === 'literouter') {
-      if (isLiterouterPremiumClientSide(hop)) {
-        if (!lastLiterouterPremiumPool.length) return '';
-        const parts = lastLiterouterPremiumPool.map(k => `${escapeHtml(k.envName)}: ${k.used}/${k.cap}`).join('  ');
-        return `<div class="hop-keys">premium pool (shared) — ${parts}</div>`;
-      }
-      const capped = lastLiterouterCapped.find(m => m.model === hop.model);
-      if (!capped) return '';
-      const parts = capped.keys.map(k => `${escapeHtml(k.envName)}: ${k.used}/${k.cap}`).join('  ');
-      return `<div class="hop-keys">${parts}</div>`;
+      if (isLiterouterPremiumClientSide(hop)) return renderKeyPool('literouter-premium', 'shared by all premium models') || '';
+      if (!(hop.dailyCap != null && hop.dailyCap !== '')) return '<div class="hop-keys">always free — no key to choose</div>';
+      return renderKeyPool('literouter-model:' + hop.model, 'this model only');
     }
     if (hop.provider === 'google') {
       // Google counts per model AND per key: every key is a "life", its used/limit is that life's hp.
@@ -1351,17 +1408,21 @@
       const g = lastGoogleUsage.find(m => m.model === hop.model);
       if (!g || !g.keys.length) return '';
       if (!(g.rpm || g.tpm || g.rpd)) return `<div class="hop-keys">${g.keys.length} key${g.keys.length === 1 ? '' : 's'} · no limits set, usage not tracked</div>`;
-      let alive = 0;
-      const parts = g.keys.map(k => {
-        const bits = [];
-        let dead = false;
-        if (g.rpm) { bits.push(`${k.rpmUsed}/${g.rpm} rpm`); if (k.rpmUsed >= g.rpm) dead = true; }
-        if (g.tpm) { bits.push(`${k.tpmUsed}/${g.tpm} tpm`); if (k.tpmUsed >= g.tpm) dead = true; }
-        if (g.rpd) { bits.push(`${k.rpdUsed}/${g.rpd} rpd`); if (k.rpdUsed >= g.rpd) dead = true; }
-        if (!dead) alive++;
-        return `<span${dead ? ' style="opacity:.55;text-decoration:line-through"' : ''}>${escapeHtml(k.envName)}: ${bits.join(', ')}</span>`;
-      }).join('  ');
-      return `<div class="hop-keys">${alive}/${g.keys.length} keys have room for this model — ${parts}</div>`;
+      // One block per key, three labelled meters each. The number you care about (used) is big, the limit is the bar's end.
+      // Nothing here warns that a key is "finished": rpm / rpd running out never blocks a request, only the token limit does.
+      const n = (v) => Number(v).toLocaleString();
+      const meter = (label, used, max, unit) => {
+        const pct = Math.min(100, Math.round((used / max) * 100));
+        return `<div class="gm"><span class="gm-l">${label}</span><span class="gm-bar"><i style="width:${pct}%"></i></span><span class="gm-v"><b>${n(used)}</b> / ${n(max)}<small> ${unit}</small></span></div>`;
+      };
+      const blocks = g.keys.map(k => {
+        const rows = [];
+        if (g.rpm) rows.push(meter('RPM', k.rpmUsed, g.rpm, 'this minute'));
+        if (g.tpm) rows.push(meter('TPM', k.tpmUsed, g.tpm, 'tokens this minute'));
+        if (g.rpd) rows.push(meter('RPD', k.rpdUsed, g.rpd, 'today'));
+        return `<div class="gm-key"><div class="gm-name">${escapeHtml(k.envName)}</div>${rows.join('')}</div>`;
+      }).join('');
+      return `<div class="hop-keys gm-wrap">${blocks}</div>`;
     }
     return '';
   }
@@ -1501,6 +1562,7 @@
     $('#active-filters').innerHTML = chips.join('');
   }
 
+  let quickUsageOpen = false;   // 'Most used' shows its first line; this unfolds the rest (kept across the page's refreshes)
   function renderQuickUsage(models, usageList) {
     if (USER_MODE) return;   // "most used / recently used" are the owner's provider numbers
     const usageToIds = {};
@@ -1516,14 +1578,17 @@
     const list = quickUsageTab === 'recent' ? rankedRecent : rankedUsed;
     const title = quickUsageTab === 'recent' ? 'Most recently used' : 'Most used';
 
-    const rows = list.length ? list.map(u => {
+    const rowsArr = list.map(u => {
       const ids = Array.from(usageToIds[`${u.provider}|${u.model}`] || []).slice(0, 2);
       const idsText = ids.length ? ` · IDs: ${ids.join(', ')}` : '';
       const meta = quickUsageTab === 'recent'
         ? `${timeAgo(u.lastUsed)} · ${u.count} ok${u.errors ? `, ${u.errors} err` : ''}${idsText}`
         : `${u.count} ok${u.errors ? `, ${u.errors} err` : ''} · ${timeAgo(u.lastUsed)}${idsText}`;
       return `<div class="quick-usage-item"><div class="quick-usage-main">${providerModelBadge(u.provider, u.model)}${escapeHtml(PROVIDER_LABELS[u.provider] || u.provider)} • <span class="copyable" data-copy="${escapeHtml(u.model)}" title="Click to copy">${escapeHtml(u.model)}</span></div><div class="quick-usage-meta">${escapeHtml(meta)}</div></div>`;
-    }).join('') : '<div class="sync-result-note">No usage data yet. These lists appear after requests start flowing.</div>';
+    });
+    const rows = rowsArr.length
+      ? rowsArr[0] + (rowsArr.length > 1 ? `<div class="qu-rest" ${quickUsageOpen ? '' : 'hidden'}>${rowsArr.slice(1).join('')}</div><button type="button" class="btn-secondary qu-more" data-qu-more="1">${quickUsageOpen ? 'Show fewer' : `Show ${rowsArr.length - 1} more`}</button>` : '')
+      : '<div class="sync-result-note">No usage data yet. These lists appear after requests start flowing.</div>';
 
     $('#quick-usage').innerHTML = `
       <div class="quick-usage-head">
@@ -1535,6 +1600,7 @@
       </div>
       <div class="quick-usage-list">${rows}</div>
     `;
+    $$('.qu-more').forEach(b => b.addEventListener('click', () => { quickUsageOpen = !quickUsageOpen; renderQuickUsage(currentModels, lastUsageList); }));
     $$('.quick-tab-btn').forEach(btn => btn.addEventListener('click', e => {
       quickUsageTab = e.currentTarget.getAttribute('data-quick-tab') || 'used';
       renderQuickUsage(currentModels, lastUsageList);
@@ -1768,6 +1834,8 @@
   let lastLiterouterCapped = [];
   let lastLiterouterPremiumPool = [];
   let lastGoogleUsage = [];
+  let lastKeyPools = [];
+  const openKeyPools = new Set();   // pools the user has expanded (kept across refreshes)
   let lastModelCards = {};
   function renderModelCard(item) {
     const id = item.id;
@@ -1953,7 +2021,7 @@
       const syncOpen = syncState[provider] && !syncState[provider].loading;
       const syncBtn = (!isAllTab && SYNCABLE.has(provider)) ? `<button class="sync-btn" data-provider="${provider}">${syncOpen ? `Hide ${PROVIDER_LABELS[provider] || provider} updates` : `Check ${PROVIDER_LABELS[provider] || provider} for updates`}</button>` : '';
       const cards = items.length ? `<div class="model-cards">${items.map(item => renderModelCard(item)).join('')}</div>` : '';
-      return `<div class="provider-group">
+      return `<div class="provider-group" data-provider="${provider}">
         <div class="provider-group-head">
           <span class="pname">${providerBadge(provider)}<span>${escapeHtml(PROVIDER_LABELS[provider] || provider)} <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></span>
           <span>${syncBtn}${(!isAllTab && SYNCABLE.has(provider)) ? `<button type="button" class="sync-api-btn ${syncApi[provider] && syncApi[provider].open ? 'on' : ''}" data-sync-api="${provider}" title="Show the exact API call behind this check, so you can test it by hand">API call</button>` : ''}</span>
@@ -1965,7 +2033,48 @@
     }).join('');
 
     bindModelCardEvents();
+    applyCardCaps();
   }
+
+  // Each provider shows its first row of cards; "Show more" reveals 3 rows at a time, the menu picks 1 / 3 / 6 / 9 / 12 rows or all.
+  // The number of cards in a row is read from the grid itself, so it follows the window width. With a search or filter on, every match shows.
+  const CARD_ROW_CHOICES = [1, 3, 6, 9, 12];
+  let cardRows = {};
+  try { cardRows = JSON.parse(localStorage.getItem('qp-card-rows') || '{}') || {}; } catch (_) { cardRows = {}; }
+  const saveCardRows = () => { try { localStorage.setItem('qp-card-rows', JSON.stringify(cardRows)); } catch (_) {} };
+  const cardFiltersOn = () => !!($('#active-filters') && $('#active-filters').children.length) || !!($('#filter-search') && $('#filter-search').value.trim());
+  function applyCardCaps() {
+    $$('#providers .provider-group[data-provider]').forEach(g => {
+      const grid = g.querySelector(':scope > .model-cards'); if (!grid) return;
+      g.querySelectorAll(':scope > .cards-more').forEach(x => x.remove());
+      const cards = [...grid.children].filter(c => c.classList.contains('model-card'));
+      const cols = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length);
+      cards.forEach(c => c.classList.remove('cap-hidden'));
+      if (cards.length <= cols || cardFiltersOn()) return;
+      const p = g.dataset.provider, want = cardRows[p] == null ? 1 : cardRows[p];
+      const shown = want === 'all' ? cards.length : Math.min(cards.length, cols * want);
+      cards.slice(shown).forEach(c => c.classList.add('cap-hidden'));
+      const leftRows = Math.ceil((cards.length - shown) / cols), step = Math.min(3, leftRows);
+      const opts = CARD_ROW_CHOICES.map(n => `<option value="${n}" ${want === n ? 'selected' : ''}>${n} row${n === 1 ? '' : 's'}</option>`).join('') + `<option value="all" ${want === 'all' ? 'selected' : ''}>all</option>`;
+      const foot = document.createElement('div'); foot.className = 'cards-more';
+      foot.innerHTML = `<span>Showing ${shown} of ${cards.length}</span>${shown < cards.length ? `<button type="button" class="btn-secondary" data-cards-more="${escapeHtml(p)}" data-cols="${cols}">Show ${step} more row${step === 1 ? '' : 's'}</button>` : `<button type="button" class="btn-secondary" data-cards-less="${escapeHtml(p)}">Show fewer</button>`}<label>Show <select data-cards-rows="${escapeHtml(p)}">${opts}</select></label>`;
+      g.appendChild(foot);
+    });
+  }
+  document.addEventListener('click', e => {
+    const more = e.target.closest('[data-cards-more]'), less = e.target.closest('[data-cards-less]');
+    if (more) { const p = more.dataset.cardsMore; const cur = cardRows[p] == null ? 1 : cardRows[p]; cardRows[p] = (cur === 'all' ? 1 : cur) + 3; saveCardRows(); applyCardCaps(); }
+    else if (less) { delete cardRows[less.dataset.cardsLess]; saveCardRows(); applyCardCaps(); }
+  });
+  document.addEventListener('change', e => {
+    const sel = e.target.closest('[data-cards-rows]'); if (!sel) return;
+    cardRows[sel.dataset.cardsRows] = sel.value === 'all' ? 'all' : Number(sel.value); saveCardRows(); applyCardCaps();
+  });
+  // Re-count the cards per row whenever the list's WIDTH changes (window resize, or the page scrollbar appearing once the list is taller).
+  let capTimer = 0, capWidth = 0;
+  const capSoon = () => { clearTimeout(capTimer); capTimer = setTimeout(applyCardCaps, 60); };
+  window.addEventListener('resize', capSoon);
+  if (window.ResizeObserver && $('#providers')) new ResizeObserver(() => { const w = Math.round($('#providers').clientWidth); if (w !== capWidth) { capWidth = w; capSoon(); } }).observe($('#providers'));
 
   function buildUsageIndex(usageList) {
     const idx = {};
@@ -2068,6 +2177,16 @@
       }
     } catch (e) { $('#limits-result').innerHTML = ''; status.textContent = e.message; if (kind === 'preview') $('#limits-apply-btn').disabled = true; }
   }
+  document.addEventListener('toggle', e => {
+    const d = e.target; if (!d || !d.matches || !d.matches('details[data-kp]')) return;
+    if (d.open) openKeyPools.add(d.getAttribute('data-kp')); else openKeyPools.delete(d.getAttribute('data-kp'));
+  }, true);
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('[data-pin-pool]'); if (!b) return;
+    e.preventDefault();
+    try { await api('/admin/api/usage/pin', { method: 'POST', body: { pool: b.getAttribute('data-pin-pool'), keyIndex: Number(b.getAttribute('data-pin-idx')) } }); await loadAll(); }
+    catch (err) { alert('Could not switch the key: ' + (err.message || err)); }
+  });
   document.addEventListener('click', e => {
     if (e.target.closest('[data-open-limits]')) { e.preventDefault(); openLimitsPanel(); }
     else if (e.target.id === 'limits-preview-btn') limitsRequest('preview');
@@ -2110,8 +2229,10 @@
 
   function startLogAutoRefresh() {
     let tick = 0;
-    if (!logAutoRefreshTimer) logAutoRefreshTimer = setInterval(() => { loadLogs(); if (++tick % 12 === 0) { loadLimitsStatus(); loadUserActivity(); } }, 5000);
+    // A hidden tab (another tab in front, window minimised) skips the poll: nobody is looking, and the log can be big.
+    if (!logAutoRefreshTimer) logAutoRefreshTimer = setInterval(() => { if (document.hidden) return; loadLogs(); if (++tick % 12 === 0) { loadLimitsStatus(); loadUserActivity(); } }, 5000);
   }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && logAutoRefreshTimer) loadLogs(); });
 
   // Requests running right now. One that is still waiting for its FIRST output gets a "skip this hop" button
   // (only offered when another usable hop is behind it).
@@ -4167,6 +4288,7 @@
     lastLiterouterCapped = usageRes.literouterCappedModels || [];
     lastLiterouterPremiumPool = usageRes.literouterPremiumPool || [];
     lastGoogleUsage = usageRes.googleUsage || [];
+    lastKeyPools = usageRes.keyPools || [];
     renderFilterControls(modelsRes.models);
     const usageIndex = buildUsageIndex(usageRes.providerUsage);
     renderStats(modelsRes.models);
@@ -4342,7 +4464,7 @@
   (function () {
     const PAID_NOTE = 'costs money or this plan cannot reach it';
     const TIER_LABEL = { free: 'free', premium: 'premium pool', inaccessible: 'not reachable on this plan', paid: 'paid', paidonly: 'paid only', generous: 'generous free', thin: 'thin free', unknown: 'no tier info' };
-    const open = (id) => { ['tool-allmodels', 'tool-limits', 'tool-cards'].forEach(x => { if (x !== id) $('#' + x).hidden = true; }); const el = $('#' + id); el.hidden = !el.hidden; return !el.hidden; };
+    const open = (id) => { ['tool-allmodels', 'tool-limits', 'tool-cards', 'tool-lpaste'].forEach(x => { if (x !== id) $('#' + x).hidden = true; }); const el = $('#' + id); el.hidden = !el.hidden; return !el.hidden; };
 
     // 1) every provider's models: linked vs not linked
     let allData = null, showPaid = false, allFilter = '';
@@ -4457,27 +4579,117 @@
     });
   })();
 
-  // ---------- floating section guide ----------
+  // ---------- collapsible sections (Model tester, Defaults, Reasoning schemas): collapsed unless you opened them before ----------
   (function () {
-    const nav = $('#section-guide'), list = $('#sg-list');
-    let secs = [];
+    const read = (k) => { try { return localStorage.getItem('qp-collapse-' + k); } catch (_) { return null; } };
+    const write = (k, v) => { try { localStorage.setItem('qp-collapse-' + k, v); } catch (_) {} };
+    $$('section[data-collapse]').forEach(sec => {
+      const key = sec.dataset.collapse, head = sec.querySelector(':scope > .section-head');
+      if (!head || sec.querySelector(':scope > .sec-body')) return;
+      const body = document.createElement('div'); body.className = 'sec-body';
+      [...sec.children].filter(c => c !== head).forEach(c => body.appendChild(c));   // moved, not copied: every id and listener inside keeps working
+      sec.appendChild(body);
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'sec-toggle'; head.prepend(btn);
+      const set = (open, save) => {
+        body.hidden = !open; sec.classList.toggle('collapsed', !open);
+        btn.textContent = open ? '▾' : '▸'; btn.setAttribute('aria-expanded', String(open));
+        btn.title = open ? 'Collapse this section' : 'Open this section';
+        if (save) write(key, open ? 'open' : 'closed');
+      };
+      const saved = read(key);
+      set(saved ? saved === 'open' : sec.dataset.collapsedDefault !== '1', false);
+      head.addEventListener('click', e => { if (e.target.closest('a, input, select, textarea') || (e.target.closest('button') && e.target !== btn)) return; set(body.hidden, true); });
+    });
+  })();
+
+  // ---------- section guide (side panel) ----------
+  // Lists every section of the page and highlights the one on screen. Clicking one scrolls there and keeps it highlighted while the
+  // smooth scroll runs. Open/closed is remembered per browser; on a narrow window it is a drawer that closes after a pick.
+  (function () {
+    const nav = $('#section-guide'), list = $('#sg-list'), tab = $('#sg-tab');
+    let secs = [], lockId = null, lockUntil = 0, ticking = false;
+    const KEY = 'qproxy-guide';
+    const wide = () => window.innerWidth >= 900;
+    const saved = () => { try { return localStorage.getItem(KEY); } catch (_) { return null; } };
+    const save = (v) => { try { localStorage.setItem(KEY, v); } catch (_) { /* private window: just not remembered */ } };
+    let open = saved() ? saved() === 'open' : window.innerWidth >= 1100;
+    function apply() {
+      const show = secs.length >= 2;
+      nav.hidden = !show; tab.hidden = !show || open;
+      nav.classList.toggle('open', show && open);
+      document.body.classList.toggle('sg-docked', show && open && wide());
+    }
     function build() {
       secs = $$('#dashboard section').filter(sec => sec.querySelector('h2') && !sec.hidden && !sec.closest('[hidden]') && getComputedStyle(sec).display !== 'none');
       secs.forEach((sec, i) => { if (!sec.id) sec.id = 'sec-auto-' + i; });
-      list.innerHTML = secs.map(sec => `<button type="button" data-sec="${sec.id}">${escapeHtml(sec.querySelector('h2').textContent.trim())}</button>`).join('');
-      nav.hidden = secs.length < 2;
+      const html = secs.map(sec => `<button type="button" data-sec="${sec.id}">${escapeHtml(sec.querySelector('h2').textContent.trim())}</button>`).join('');
+      if (list.dataset.sig !== html) { list.innerHTML = html; list.dataset.sig = html; }
+      apply(); mark();
     }
-    const go = (el) => { if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-    function current() { let idx = 0; secs.forEach((sec, i) => { if (sec.getBoundingClientRect().top <= window.innerHeight * 0.35) idx = i; }); return idx; }
-    function mark() { const c = current(); $$('#sg-list button').forEach((b, i) => b.classList.toggle('on', i === c)); }
-    $('#sg-menu').addEventListener('click', () => { build(); nav.classList.toggle('open'); mark(); });
-    $('#sg-up').addEventListener('click', () => { build(); const c = current(), cur = secs[c], atTop = cur && cur.getBoundingClientRect().top < -8; go(atTop ? cur : secs[Math.max(0, c - 1)]); });
-    $('#sg-down').addEventListener('click', () => { build(); go(secs[Math.min(secs.length - 1, current() + 1)]); });
-    list.addEventListener('click', e => { const b = e.target.closest('button[data-sec]'); if (b) { go(document.getElementById(b.dataset.sec)); nav.classList.remove('open'); } });
-    window.addEventListener('scroll', () => { if (nav.classList.contains('open')) mark(); }, { passive: true });
-    document.addEventListener('click', e => { if (!nav.contains(e.target)) nav.classList.remove('open'); });
+    function visibleIndex() {   // the last section whose top has reached the upper part of the window (or the last one at the very bottom)
+      const line = Math.min(160, window.innerHeight * 0.25);
+      let idx = 0; secs.forEach((sec, i) => { if (sec.getBoundingClientRect().top <= line) idx = i; });
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) idx = secs.length - 1;
+      return idx;
+    }
+    function mark() {
+      let c = visibleIndex();
+      if (lockId && Date.now() < lockUntil) { const i = secs.findIndex(s => s.id === lockId); if (i >= 0) c = i; }
+      const btns = $$('#sg-list button');
+      btns.forEach((b, i) => b.classList.toggle('on', i === c));
+      const cur = btns[c]; if (cur && open && cur.scrollIntoView && !ticking) { const r = cur.getBoundingClientRect(), lr = list.getBoundingClientRect(); if (r.top < lr.top || r.bottom > lr.bottom) list.scrollTop += (r.top - lr.top) - lr.height / 2; }
+    }
+    function setOpen(v) { open = v; save(v ? 'open' : 'closed'); apply(); }
+    list.addEventListener('click', e => {
+      const b = e.target.closest('button[data-sec]'); if (!b) return;
+      const el = document.getElementById(b.dataset.sec); if (!el) return;
+      lockId = el.id; lockUntil = Date.now() + 900;
+      if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      mark();
+      if (!wide()) setOpen(false);
+    });
+    $('#sg-close').addEventListener('click', () => setOpen(false));
+    tab.addEventListener('click', () => { build(); setOpen(true); });
+    window.addEventListener('scroll', () => { if (ticking || !open) return; ticking = true; requestAnimationFrame(() => { ticking = false; mark(); }); }, { passive: true });
+    window.addEventListener('resize', apply);
     setInterval(() => { if (!document.getElementById('dashboard').hidden) build(); }, 4000);
     setTimeout(build, 800);
+  })();
+
+  // ---------- paste a limits table here instead of editing provider-limits.json (no restart, no file to push) ----------
+  (function () {
+    const box = $('#tool-lpaste'); if (!box) return;
+    let previewed = '';
+    function render() {
+      box.innerHTML = `<div class="acct-hint" style="margin-bottom:8px;">On the Literouter models page, select the model cards (names, daily limit, cost lines), copy and paste them here. Preview shows what would change. <b>Apply replaces the saved Literouter table</b>: models missing from the paste are removed (Literouter retires models), and your ${'`:free`'.replace(/`/g, '')} hops pick up the new daily caps.</div>
+        <textarea id="lit-paste" class="mono-area" rows="9" placeholder="Paste the Literouter model cards here…" aria-label="Literouter model cards"></textarea>
+        <div class="row mt8"><button type="button" class="btn-secondary" id="lit-preview">Preview changes</button><button type="button" class="btn-primary" id="lit-apply" disabled>Apply</button><button type="button" class="btn-secondary" id="lit-close">Close</button><span class="sync-result-note" id="lit-status"></span></div>
+        <div id="lit-result" style="margin-top:10px;"></div>`;
+    }
+    const list = (a) => a.map(escapeHtml).join(', ');
+    function showPlan(r, applied) {
+      const none = !r.added.length && !r.removed.length && !r.changed.length;
+      return `<div class="sync-result-note">${applied ? 'Applied.' : 'Preview — nothing saved yet.'} Read ${r.cards} cards → ${r.rows.length} models.</div>
+        ${none ? '<div class="sync-result-note" style="margin-top:6px;">No differences — the saved table already matches this paste.</div>' : ''}
+        ${r.added.length ? `<div style="margin-top:6px;"><b>New (${r.added.length}):</b> ${list(r.added)}</div>` : ''}
+        ${r.changed.length ? `<div style="margin-top:6px;"><b>Changed (${r.changed.length}):</b> ${list(r.changed)}</div>` : ''}
+        ${r.removed.length ? `<div style="margin-top:6px;color:var(--warn,#e0a63e);"><b>Removed (${r.removed.length}):</b> ${list(r.removed)}</div>` : ''}
+        ${(r.hopsAffected || []).length ? `<div style="margin-top:6px;color:var(--warn,#e0a63e);"><b>${r.hopsAffected.length} of your models use a removed Literouter model</b> (they will show as "not in the catalog"): ${list(r.hopsAffected)}</div>` : ''}
+        ${(r.standardOnly || []).length ? `<div style="margin-top:6px;" class="sync-result-note">Need the Standard plan (not usable on Basic): ${list(r.standardOnly)}</div>` : ''}`;
+    }
+    async function call(kind) {
+      const text = $('#lit-paste').value, st = $('#lit-status'); st.textContent = kind === 'apply' ? 'Applying…' : 'Reading…';
+      try {
+        const r = await api('/admin/api/limits/literouter/' + kind, { method: 'POST', body: { text } });
+        $('#lit-result').innerHTML = showPlan(r, kind === 'apply');
+        if (kind === 'preview') { previewed = text; $('#lit-apply').disabled = false; st.textContent = ''; }
+        else { previewed = ''; $('#lit-apply').disabled = true; const gs = (r.githubSync || {}).limits || {}; st.textContent = gs.ok ? 'Saved and committed to GitHub.' : gs.skipped ? 'Saved locally only (GitHub sync not configured).' : 'Saved locally, but the GitHub commit failed.'; try { await loadAll(); } catch (_) {} }
+      } catch (e) { $('#lit-result').innerHTML = ''; st.textContent = e.message; if (kind === 'preview') $('#lit-apply').disabled = true; }
+    }
+    $('#tool-lpaste-btn').addEventListener('click', () => { const was = box.hidden; ['tool-allmodels', 'tool-limits', 'tool-cards'].forEach(x => { $('#' + x).hidden = true; }); box.hidden = !was; if (was) { render(); $('#lit-paste').focus(); } });
+    $('#tool-gpaste-btn').addEventListener('click', () => { ['tool-allmodels', 'tool-limits', 'tool-cards', 'tool-lpaste'].forEach(x => { $('#' + x).hidden = true; }); openLimitsPanel(); });
+    box.addEventListener('click', e => { if (e.target.id === 'lit-preview') call('preview'); else if (e.target.id === 'lit-apply') call('apply'); else if (e.target.id === 'lit-close') box.hidden = true; });
+    box.addEventListener('input', e => { if (e.target.id === 'lit-paste' && e.target.value !== previewed) $('#lit-apply').disabled = true; });
   })();
   if (ADMIN_KEY) {
     $('#key-input').value = ADMIN_KEY;

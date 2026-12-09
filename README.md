@@ -181,7 +181,7 @@ A hop chain can be flagged `"custom": true` to group it under its own "Custom bu
 
 ## Moving around the Admin page
 
-- **Section guide.** A small floating column at the edge of the page: ↑ / ↓ go to the previous or next section, and ☰ opens a list of every section on the page, with the one you are in highlighted.
+- **Section guide.** A side panel on the left lists every section of the page and highlights the one you are in; click one to jump to it. ‹ folds it into a small ☰ tab (remembered in this browser; on a narrow window it starts folded and slides over the page, closing after a pick).
 - **Logs.** Three arrows sit in the corner of the log view: ⤓ jumps to the very latest line, ↓ and ↑ go to the next or previous section (a request when "Group by request" is on, otherwise a THINK / REPLY / PROMPT block). The newest 10 sections are open; older ones show a short faded preview instead of the whole text. Click a preview to open it, click again to go back to a preview. "Collapse all" folds everything to one line, "Expand all" opens everything.
 
 ## Persistence
@@ -316,6 +316,12 @@ Lookup order for one provider: *your value for that provider* → *built-in valu
 
 - **Read page text (admin → hop → ⚙ Setup).** Paste a model page's API-reference / playground / model-card text (or a build.nvidia.com link, which usually only returns an empty shell) and press **📖 Read page text**: it fills the effort-values list, shows default/omitted behaviour and max_tokens limits, and flags pages that contradict themselves. Nothing is applied until you press Scan → Apply. Only the allowed hosts are fetched, over https, without following redirects.
 - **limit-schema.json.** Verified per-provider limit records (unit × scope × window), the stop order and error classes, served at `GET /admin/api/limit-schema`. Reference data: it does not enforce anything; the hop fields above do. Hops may carry an optional `limits` array in the same shape, which is validated and reported only.
+
+## Hosts that cut silent connections, and bandwidth (Railway, Render)
+
+- **Keep-alive pings.** Railway closes a request that has sent no data for 5 minutes (15 minutes at most even when data flows). A queued NVIDIA hop can be silent longer than that, so a *streaming* request that has had no output for `QP_KEEPALIVE_AFTER_MS` (default 200000 = 3m20s) gets an SSE comment line (`: keep-alive`) every `QP_KEEPALIVE_EVERY_MS` (default 20000) until the model's first output arrives. Clients ignore comment lines. Set `QP_KEEPALIVE_AFTER_MS=0` to turn it off. Non-streaming requests cannot be kept alive this way. If the request then fails after pings have started, the "200 OK" has already been sent, so the error text arrives inside the stream as a `data: {"error": ...}` event followed by `[DONE]` instead of as an HTTP error status.
+- **Admin Logs bandwidth.** `/admin/api/logs` (and `/dashboard/api/logs`) are gzip-compressed when the browser accepts it, an unchanged log is still answered with a tiny 304, and a hidden browser tab pauses its 5-second auto-refresh. A big log re-sent every 5 seconds while requests run is real outbound traffic on hosts that meter it (Render Hobby: 5 GB/month, $0.15/GB over).
+- Tests for both: `node test/run-keepalive-tests.js`.
 
 ## Security
 

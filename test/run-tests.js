@@ -4,6 +4,7 @@
 //
 //   node test/run-tests.js
 'use strict';
+process.env.LITEROUTER_COOLDOWN_MS = "0";   // the real 8 s Literouter gap would stall tests that call one key back to back
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -51,6 +52,20 @@ async function readSSE(res) {
 async function main() {
   const modelsPath = path.join(ROOT, 'models.json');
   fs.copyFileSync(modelsPath, modelsPath + '.bak');
+  // Tests use stand-in models that must not depend on what the live models.json holds today (the provider retired
+  // gemma-4-31b on NVIDIA and the Admin panel edits the file). Give the working copy its own fixed ones; the .bak above is what gets restored.
+  {
+    const mm = JSON.parse(fs.readFileSync(modelsPath, 'utf8'));
+    mm['gemma-4-31b-nv'] = { model: 'google/gemma-4-31b-it', provider: 'nvidia', status: 'active', limitType: 'rate-limited', timeoutMs: 30000, reasoning: { enable_thinking: true }, reasoningSchema: 'chat-template-thinking-toggle' };
+    mm['gemma-4-31b'] = { ...(mm['gemma-4-31b'] || {}), fallback: { model: 'google/gemma-4-31b-it', provider: 'nvidia', status: 'active', limitType: 'rate-limited', timeoutMs: 30000, fallback: { model: 'google/gemma-4-31b-it:free', provider: 'openrouter', status: 'active', limitType: 'rate-limited' } } };
+    delete mm['gemini-2.5-flash-lite-g'];   // the google tests need it NOT configured
+    // The sync tests offer "new" models, so the working copy must not already have them (the live file grows as models are added).
+    for (const [id, e] of Object.entries(mm)) {
+      if (e.provider === 'groq' && e.model !== 'openai/gpt-oss-120b') delete mm[id];
+      else if (e.provider === 'google' && e.model === 'gemini-3.1-flash-lite') delete mm[id];
+    }
+    fs.writeFileSync(modelsPath, JSON.stringify(mm, null, 2) + '\n');
+  }
   // usage-state.json holds the persisted Google rpm/tpm/rpd windows and the
   // real usage counters: back it up, start every run from a blank one (so a run
   // a minute after another can't inherit its token window), and restore it after.
@@ -69,10 +84,16 @@ async function main() {
   if (hadDefaults) fs.copyFileSync(defaultsPath, defaultsPath + '.bak');
   const limitsPath = path.join(ROOT, 'provider-limits.json');   // the Google-limits import rewrites this file
   fs.copyFileSync(limitsPath, limitsPath + '.bak');
+  {   // fixed Literouter rows the tests rely on, whatever the live table says today (it is re-pasted from the dashboard)
+    const pl = JSON.parse(fs.readFileSync(limitsPath, 'utf8'));
+    pl.literouter.models['qwen3.6-27b'] = { hasFree: false, freeDailyCap: null, premiumBasic: true, premiumCost: 1.4, uncensored: true };
+    pl.literouter.models['llama-3-8b-instruct'] = undefined; delete pl.literouter.models['llama-3-8b-instruct'];
+    fs.writeFileSync(limitsPath, JSON.stringify(pl, null, 2) + '\n');
+  }
 
   const child = spawn(process.execPath, ['-r', './test/mock-axios.js', 'server.js'], {
     cwd: ROOT,
-    env: { ...process.env, MY_KEY: 'testkey', ADMIN_KEY: 'adminkey', NIM_API_KEY: 'nv', GOOGLE_KEY_1: 'g1', CROWLLM_API_KEY: 'cw1', LITEROUTER_KEY_1: 'lr1', OPENROUTER_KEY_1: 'or1', ZAI_API_KEY: 'z1', GROQ_API_KEY: 'gq1', AMD_API_KEY: 'amd1', QP_NO_CATALOG_WATCH: '1', QP_RPM_WINDOW_MS: '1000', QP_WAIT_NOTICE_MS: '600', QP_STREAM_IDLE_MS: '1500', PORT: String(PORT), MOCK_FILE: SCEN },
+    env: { ...process.env, MY_KEY: 'testkey', ADMIN_KEY: 'adminkey', NIM_API_KEY: 'nv', GOOGLE_KEY_1: 'g1', CROWLLM_API_KEY: 'cw1', LITEROUTER_KEY_1: 'lr1', LITEROUTER_KEY_2: 'lr2', OPENROUTER_KEY_1: 'or1', OPENROUTER_KEY_2: 'or2', ZAI_API_KEY: 'z1', GROQ_API_KEY: 'gq1', AMD_API_KEY: 'amd1', QP_NO_CATALOG_WATCH: '1', QP_RPM_WINDOW_MS: '1000', QP_WAIT_NOTICE_MS: '600', QP_STREAM_IDLE_MS: '1500', PORT: String(PORT), MOCK_FILE: SCEN },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   child.stdout.on('data', d => { serverLog += d; });
@@ -331,7 +352,30 @@ async function main() {
     if (a.j.id) { r = await fetch(BASE + '/admin/api/models/' + a.j.id, { method: 'DELETE', headers: admin2 }); await r.text(); }
     r = await fetch(BASE + '/admin/api/models/gemini-2.5-flash-lite-g', { method: 'DELETE', headers: admin2 }); await r.text();
 
-    a = await addSync('literouter', 'deepseek-v4.1-flash-cheap:free');
+    // Paste the Literouter model cards: preview parses them without saving anything
+    const litCards = ['FREE', 'deepseek-flash-cheap:free', 'Daily limit:', '100 on the Basic tier, \u221e on paid tiers', 'Chat', 'Cost 0x', 'deepseek-flash-cheap', 'Limited usage on the Basic tier', 'Cost 1x',
+      'zz-new-model:free', 'Daily limit:', '\u221e on the Basic tier, \u221e on paid tiers', 'STANDARD', 'deepseek-flash-cheap:32k-context', 'Requires the Standard plan or permanent credit.', 'Cost 1.8x flat'].join('\n');
+    r = await fetch(BASE + '/admin/api/limits/literouter/preview', { method: 'POST', headers: { ...admin2, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: litCards }) }); j = await r.json();
+    const lrow = (k) => (j.rows || []).find(x => x.key === k) || {};
+    check('literouter paste: free card gives hasFree + the Basic daily cap, the plain card its cost, a :free-only model has no paid version',
+      r.ok && lrow('deepseek-flash-cheap').hasFree === true && lrow('deepseek-flash-cheap').freeDailyCap === 100 && lrow('deepseek-flash-cheap').premiumBasic === true && lrow('deepseek-flash-cheap').premiumCost === 1
+      && lrow('zz-new-model').hasFree === true && lrow('zz-new-model').freeDailyCap === null && lrow('zz-new-model').premiumBasic === false, JSON.stringify(j).slice(0, 400));
+    check('literouter paste: a Standard-plan-only variant is listed as unusable; models missing from the paste are reported as removed; nothing was saved',
+      (j.standardOnly || []).join() === 'deepseek-flash-cheap:32k-context' && (j.added || []).includes('zz-new-model') && (j.removed || []).includes('qwen3.6-27b'), JSON.stringify({ s: j.standardOnly, a: j.added, rm: j.removed }));
+    r = await fetch(BASE + '/admin/api/limits/literouter/preview', { method: 'POST', headers: { ...admin2, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'nothing useful here' }) });
+    check('literouter paste: text with no model cards is refused with 400', r.status === 400); await r.text();
+
+    // The suggested id drops the vendor in front of the model name; the provider suffix says where it runs.
+    a = await addSync('nvidia', 'nvidia/zz-guard-8b');
+    check('nvidia add: "nvidia/" is not kept in the id (zz-guard-8b-nv, not nvidia-zz-guard-8b-nv)', a.j.id === 'zz-guard-8b-nv', a.j.id);
+    r = await fetch(BASE + '/admin/api/models/zz-guard-8b-nv', { method: 'DELETE', headers: admin2 }); await r.text();
+    a = await addSync('nvidia', 'moonshotai/zz-kimi-pro');
+    check('nvidia add: another vendor prefix ("moonshotai/") is dropped as well', a.j.id === 'zz-kimi-pro-nv', a.j.id);
+    r = await fetch(BASE + '/admin/api/models/zz-kimi-pro-nv', { method: 'DELETE', headers: admin2 }); await r.text();
+
+    // These checks treat deepseek-flash-cheap:free as a model that is not configured yet; clear it from the test copy if the real config has it.
+    r = await fetch(BASE + '/admin/api/models/deepseek-flash-cheap-free-lr', { method: 'DELETE', headers: admin2 }); await r.text();
+    a = await addSync('literouter', 'deepseek-flash-cheap:free');
     check('literouter add: :free model with a 100/day cap gets dailyCap 100', a.j.entry?.dailyCap === 100, JSON.stringify(a.j.entry));
     if (a.j.id) { r = await fetch(BASE + '/admin/api/models/' + a.j.id, { method: 'DELETE', headers: admin2 }); await r.text(); }
     a = await addSync('literouter', 'l3-8b-lunaris:free');
@@ -348,24 +392,48 @@ async function main() {
       Array.isArray(j.newlyAvailable) && j.newlyAvailable.length === 1 && j.newlyAvailable[0] === 'gemini-2.5-flash-lite', JSON.stringify(j.newlyAvailable));
     check('google sync: offered model carries its limits preview', j.modelInfo?.['gemini-2.5-flash-lite']?.limits?.rpm === 10, JSON.stringify(j.modelInfo));
     check('sync: limits snapshot age is reported', j.limitsMeta && j.limitsMeta.capturedAt && typeof j.limitsMeta.stale === 'boolean', JSON.stringify(j.limitsMeta));
-    setScenario({ mode: 'nonstream', models: ['llama-3-8b-instruct', 'qwen3.6-27b', 'totally-unknown-model', 'deepseek-v4.1-flash-cheap:free'] });
+    setScenario({ mode: 'nonstream', models: ['llama-3-8b-instruct', 'qwen3.6-27b', 'totally-unknown-model', 'deepseek-flash-cheap:free'] });
     r = await fetch(BASE + '/admin/api/sync/literouter', { headers: admin2 }); j = await r.json();
     const tierOf = id => j.modelInfo?.[id]?.tier;
-    check('literouter sync: nothing dropped, tiers correct', j.newlyAvailable?.length === 4 && tierOf('llama-3-8b-instruct') === 'unknown' && tierOf('qwen3.6-27b') === 'premium' && tierOf('totally-unknown-model') === 'unknown' && tierOf('deepseek-v4.1-flash-cheap:free') === 'free', JSON.stringify(j.modelInfo));
+    check('literouter sync: nothing dropped, tiers correct', j.newlyAvailable?.length === 4 && tierOf('llama-3-8b-instruct') === 'unknown' && tierOf('qwen3.6-27b') === 'premium' && tierOf('totally-unknown-model') === 'unknown' && tierOf('deepseek-flash-cheap:free') === 'free', JSON.stringify(j.modelInfo));
     check('literouter sync: no more "hiddenInaccessible" count', !('hiddenInaccessible' in j));
+
+    // ── key pools: shared counts per provider, per-model counts for capped Literouter models, and a manual "use this key" ──
+    {
+      const pin = (pool, keyIndex) => fetch(BASE + '/admin/api/usage/pin', { method: 'POST', headers: admin2, body: JSON.stringify({ pool, keyIndex }) });
+      let up = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+      const orP = (up.keyPools || []).find(p => p.id === 'openrouter'), prP = (up.keyPools || []).find(p => p.id === 'literouter-premium');
+      check('pools: OpenRouter is ONE shared pool (cap 50) with both keys listed', orP && orP.kind === 'shared' && orP.cap === 50 && orP.keys.length === 2 && orP.active === 0, JSON.stringify(orP));
+      check('pools: Literouter premium is one shared pool across models', prP && prP.kind === 'shared' && prP.keys.length === 2, JSON.stringify(prP));
+      let pr = await pin('openrouter', 1); const pj = await pr.json();
+      check('pools: "use this key" on OpenRouter moves the pool to key 2', pr.ok && pj.pool.active === 1, JSON.stringify(pj));
+      await pin('openrouter', 0);
+      check('pools: a key number outside the pool is refused', (await pin('openrouter', 9)).status === 400);
+      check('pools: an unknown pool is refused', (await pin('nope', 0)).status === 404);
+      await (await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({ id: 'zz-pool-cap', entry: { provider: 'literouter', status: 'active', limitType: 'rate-limited', model: 'deepseek-flash-cheap:free', dailyCap: 100 } }) })).text();
+      up = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+      const mp = (up.keyPools || []).find(p => p.id === 'literouter-model:deepseek-flash-cheap:free');
+      check('pools: a capped Literouter model has its own per-model pool', mp && mp.kind === 'per-model' && mp.cap === 100 && mp.keys.length === 2, JSON.stringify(mp));
+      pr = await pin('literouter-model:deepseek-flash-cheap:free', 1); check('pools: that model alone can be switched to key 2', pr.ok && (await pr.json()).pool.active === 1);
+      await chat({ model: 'zz-pool-cap', messages: [{ role: 'user', content: 'hi' }] }).then(r => r.text());
+      up = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+      const mp2 = (up.keyPools || []).find(p => p.id === 'literouter-model:deepseek-flash-cheap:free');
+      check('pools: the next request really drains the key you picked (key 2 used, key 1 not)', mp2 && mp2.keys[1].used === 1 && mp2.keys[0].used === 0, JSON.stringify(mp2 && mp2.keys));
+      await fetch(BASE + '/admin/api/models/zz-pool-cap', { method: 'DELETE', headers: admin2 });
+    }
 
     // ── rpm: hit the per-minute request limit -> "try again in ~Ns" ──
     r = await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({ id: 'zz-google-rpm', entry: { model: 'gemma-4-26b-a4b-it', provider: 'google', status: 'active', limitType: 'rate-limited', rpm: 1 } }) }); await r.text();
     setScenario({ mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} } });
-    let rpmBody = {}, rpmHeader = null, rpmStatus = 0;
-    for (let tries = 0; tries < 2 && rpmStatus !== 503; tries++) {
-      await (await chat({ model: 'zz-google-rpm', messages: [{ role: 'user', content: 'hi' }] })).text();
-      r = await chat({ model: 'zz-google-rpm', messages: [{ role: 'user', content: 'hi' }] });
-      rpmStatus = r.status; rpmHeader = r.headers.get('retry-after'); rpmBody = await r.json().catch(() => ({}));
-    }
-    check('rpm: second request in the same minute is blocked', rpmStatus === 503, String(rpmStatus));
-    check('rpm: message names the limit and says when to retry', /rpm limit reached \(1\/1 requests this minute\) — try again in ~\d+s/.test(rpmBody.error?.message || ''), rpmBody.error?.message);
-    check('rpm: retry_after_s in body == Retry-After header', rpmBody.error?.retry_after_s >= 1 && String(rpmBody.error.retry_after_s) === rpmHeader, `${rpmBody.error?.retry_after_s} vs ${rpmHeader}`);
+    setScenario({ mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 7, completion_tokens: 1, total_tokens: 8 } } });
+    const rpmStatuses = [];
+    for (let tries = 0; tries < 3; tries++) { r = await chat({ model: 'zz-google-rpm', messages: [{ role: 'user', content: 'hi' }] }); rpmStatuses.push(r.status); await r.text(); }
+    check('rpm: running past the per-minute count never blocks locally (Google decides) — all 3 were sent', rpmStatuses.join() === '200,200,200', rpmStatuses.join());
+    let uu = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+    const gRow = (uu.googleUsage || []).find(m => m.model === 'gemma-4-26b-a4b-it');
+    check('rpm: the requests are still COUNTED (3 used of 1/min) so the dashboard and key choice stay true', gRow && gRow.keys[0].rpmUsed === 3, JSON.stringify(gRow && gRow.keys));
+    check('use log: every Google request is recorded as counted, with the estimate', (uu.googleUseLog || []).filter(e => e.model === 'gemma-4-26b-a4b-it' && e.counted === true).length >= 3, JSON.stringify((uu.googleUseLog || []).slice(0, 2)));
+    check('calibration: Google\'s real prompt_tokens is compared with our estimate', uu.googleCalibration?.['gemma-4-26b-a4b-it']?.requests >= 3 && uu.googleCalibration['gemma-4-26b-a4b-it'].actual >= 21, JSON.stringify(uu.googleCalibration));
     r = await fetch(BASE + '/admin/api/models/zz-google-rpm', { method: 'DELETE', headers: admin2 }); await r.text();
 
     // ── TPM list: Google counts INPUT only; a provider NOT on the list stays conservative (input + max_tokens) ──
@@ -877,11 +945,11 @@ async function main() {
 
     // ══ "model is gone" is recognised however the provider says it ══
     const okReply = { mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} } };
-    await addHop('zz-gone', { provider: 'literouter', model: 'deepseek-v4.1-flash-cheap:free', dailyCap: 100 });
-    setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"The model `deepseek-v4.1-flash-cheap:free` does not exist or you do not have access to it.","type":"invalid_request_error"}}' });
+    await addHop('zz-gone', { provider: 'literouter', model: 'deepseek-flash-cheap:free', dailyCap: 100 });
+    setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"The model `deepseek-flash-cheap:free` does not exist or you do not have access to it.","type":"invalid_request_error"}}' });
     w = await timedChat('zz-gone', 4000);
     check('gone: a 400 "model does not exist" is NOT_FOUND (it used to be a hard BAD_REQUEST that never falls back)', w.status === 400 && w.tag === 'NOT_FOUND' && w.ms < 3000, JSON.stringify({ s: w.status, t: w.tag, ms: w.ms }));
-    setScenario({ mode: 'upstream-error', status: 422, body: '{"detail":"unknown model deepseek-v4.1-flash-cheap:free"}' });
+    setScenario({ mode: 'upstream-error', status: 422, body: '{"detail":"unknown model deepseek-flash-cheap:free"}' });
     w = await timedChat('zz-gone', 4000);
     check('gone: a 422 "unknown model" is NOT_FOUND too', w.tag === 'NOT_FOUND', JSON.stringify({ s: w.status, t: w.tag }));
     setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"Invalid value for temperature: must be between 0 and 2"}}' });
@@ -896,10 +964,10 @@ async function main() {
     setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"Invalid model parameter: top_k is not supported"}}' });
     w = await timedChat('zz-gone', 4000);
     check('gone: "Invalid model parameter ..." (a bad field, not a missing model) stays BAD_REQUEST', w.tag === 'BAD_REQUEST', JSON.stringify({ s: w.status, t: w.tag }));
-    setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"Invalid model: deepseek-v4.1-flash-cheap:free"}}' });
+    setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"Invalid model: deepseek-flash-cheap:free"}}' });
     w = await timedChat('zz-gone', 4000);
     check('gone: "Invalid model: <id>" is still NOT_FOUND', w.tag === 'NOT_FOUND', JSON.stringify({ s: w.status, t: w.tag }));
-    r = await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({ id: 'zz-gone-chain', entry: { provider: 'literouter', model: 'deepseek-v4.1-flash-cheap:free', status: 'active', limitType: 'rate-limited', dailyCap: 100,
+    r = await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({ id: 'zz-gone-chain', entry: { provider: 'literouter', model: 'deepseek-flash-cheap:free', status: 'active', limitType: 'rate-limited', dailyCap: 100,
       fallback: { provider: 'nvidia', model: 'org/alive', status: 'active', limitType: 'unlimited' } } }) }); await r.text();
     setScenario({ mode: 'upstream-error', status: 400, body: '{"error":{"message":"The model does not exist"}}' });
     w = await timedChat('zz-gone-chain', 4000);
@@ -911,11 +979,11 @@ async function main() {
     const warnFor = (ww, provider, model) => ww.hops.find(x => x.provider === provider && x.model === model);
     let ww = await getWarn();
     check('warnings: the endpoint answers with hops, counts and the last-check times', Array.isArray(ww.hops) && typeof ww.counts === 'object' && typeof ww.catalogCheckedAt === 'object', JSON.stringify(Object.keys(ww)));
-    const gone1 = warnFor(ww, 'literouter', 'deepseek-v4.1-flash-cheap:free');
+    const gone1 = warnFor(ww, 'literouter', 'deepseek-flash-cheap:free');
     check('warnings (request): a real request that got "does not exist" flags the hop as gone, and says it was seen in a request', gone1 && gone1.kind === 'gone' && gone1.source === 'request' && gone1.entries.includes('zz-gone') && /does not exist/.test(gone1.detail), JSON.stringify(gone1));
     setScenario(okReply);
     await (await chat({ model: 'zz-gone', messages: [{ role: 'user', content: 'hi' }] })).text();
-    check('warnings (request): a later success clears it (the provider answered, so it is not gone)', !warnFor(await getWarn(), 'literouter', 'deepseek-v4.1-flash-cheap:free'));
+    check('warnings (request): a later success clears it (the provider answered, so it is not gone)', !warnFor(await getWarn(), 'literouter', 'deepseek-flash-cheap:free'));
     r = await fetch(BASE + '/admin/api/models/zz-gone', { method: 'DELETE', headers: admin2 }); await r.text();
 
     // ══ Literouter free tier: prompts over its fixed context get summarized by Literouter — the log says so ══
@@ -972,35 +1040,35 @@ async function main() {
     await addHop('zz-w-gpaid', { provider: 'google', model: 'gemini-2.5-pro' });
     await addHop('zz-w-glim', { provider: 'google', model: 'gemma-4-26b-a4b-it', rpd: 99999 });
     await addHop('zz-w-lnofree', { provider: 'literouter', model: 'qwen3.6-27b:free' });
-    await addHop('zz-w-lcap', { provider: 'literouter', model: 'deepseek-v4.1-flash-cheap:free', dailyCap: 30 });
+    await addHop('zz-w-lcap', { provider: 'literouter', model: 'deepseek-flash-cheap:free', dailyCap: 30 });
     await addHop('zz-w-lnone', { provider: 'literouter', model: 'brand-new-thing:free' });
     ww = await getWarn();
     check('warnings (saved table): a Google model the table lists 0/0/0 is "turned paid"', warnFor(ww, 'google', 'gemini-2.5-pro')?.kind === 'turned-paid', JSON.stringify(warnFor(ww, 'google', 'gemini-2.5-pro')));
     const gl = warnFor(ww, 'google', 'gemma-4-26b-a4b-it');
     check('warnings (saved table): "limits changed" marks ONLY the hop that differs, not the other hops on the same model', gl?.kind === 'limits-changed' && JSON.stringify(gl.entries) === JSON.stringify(['zz-w-glim']) && gl.table?.rpd === 14400, JSON.stringify(gl));
     check('warnings (saved table): a Literouter free model with no free version in the catalog is "turned paid"', warnFor(ww, 'literouter', 'qwen3.6-27b:free')?.kind === 'turned-paid');
-    check('warnings (saved table): a Literouter cap that differs from the catalog is "limits changed" (30/day vs 100/day)', /30\/day here vs 100\/day/.test(warnFor(ww, 'literouter', 'deepseek-v4.1-flash-cheap:free')?.detail || ''), JSON.stringify(warnFor(ww, 'literouter', 'deepseek-v4.1-flash-cheap:free')));
+    check('warnings (saved table): a Literouter cap that differs from the catalog is "limits changed" (30/day vs 100/day)', /30\/day here vs 100\/day/.test(warnFor(ww, 'literouter', 'deepseek-flash-cheap:free')?.detail || ''), JSON.stringify(warnFor(ww, 'literouter', 'deepseek-flash-cheap:free')));
     check('warnings (saved table): a Literouter model that is not in the catalog at all is "gone"', warnFor(ww, 'literouter', 'brand-new-thing:free')?.kind === 'gone');
     for (const id of ['zz-w-gpaid', 'zz-w-glim', 'zz-w-lnofree', 'zz-w-lcap', 'zz-w-lnone']) { r = await fetch(BASE + '/admin/api/models/' + id, { method: 'DELETE', headers: admin2 }); await r.text(); }
 
     // live-catalog warnings, from the provider's /models list
-    await addHop('zz-c-ok', { provider: 'literouter', model: 'deepseek-v4.1-flash-cheap:free', dailyCap: 100 });
+    await addHop('zz-c-ok', { provider: 'literouter', model: 'deepseek-flash-cheap:free', dailyCap: 100 });
     await addHop('zz-c-gone', { provider: 'literouter', model: 'deepseek-v4.1-flash-1017:free' });
     await addHop('zz-c-paid', { provider: 'literouter', model: 'qwen3.6-27b:free', dailyCap: 100 });
     await addHop('zz-c-ign', { provider: 'literouter', model: 'qwen3.6-27b', ignoreCatalog: true });
     await addHop('zz-c-g', { provider: 'google', model: 'gemini-9-flash' });
-    setScenario({ mode: 'nonstream', models: ['deepseek-v4.1-flash-cheap:free', 'qwen3.6-27b', 'something-else'] });
+    setScenario({ mode: 'nonstream', models: ['deepseek-flash-cheap:free', 'qwen3.6-27b', 'something-else'] });
     r = await fetch(BASE + '/admin/api/sync/literouter', { headers: admin2 }); j = await r.json();
     ww = await getWarn();
     check('catalog: a configured model the provider no longer lists is "gone"', warnFor(ww, 'literouter', 'deepseek-v4.1-flash-1017:free')?.kind === 'gone' && warnFor(ww, 'literouter', 'deepseek-v4.1-flash-1017:free')?.source === 'catalog', JSON.stringify(warnFor(ww, 'literouter', 'deepseek-v4.1-flash-1017:free')));
     check('catalog: a ":free" model whose paid twin is still listed is "turned paid" (and the warning says so)', warnFor(ww, 'literouter', 'qwen3.6-27b:free')?.kind === 'turned-paid' && /"qwen3.6-27b" is/.test(warnFor(ww, 'literouter', 'qwen3.6-27b:free')?.detail || ''), JSON.stringify(warnFor(ww, 'literouter', 'qwen3.6-27b:free')));
-    check('catalog: a model that is still listed has no warning; ignoreCatalog suppresses it', !warnFor(ww, 'literouter', 'deepseek-v4.1-flash-cheap:free') && !warnFor(ww, 'literouter', 'qwen3.6-27b'));
+    check('catalog: a model that is still listed has no warning; ignoreCatalog suppresses it', !warnFor(ww, 'literouter', 'deepseek-flash-cheap:free') && !warnFor(ww, 'literouter', 'qwen3.6-27b'));
     check('catalog: the sync panel tells "gone" and "turned paid" apart in its no-longer-listed rows', j.noLongerListedKinds?.['deepseek-v4.1-flash-1017:free']?.kind === 'gone' && j.noLongerListedKinds?.['qwen3.6-27b:free']?.kind === 'turned-paid', JSON.stringify(j.noLongerListedKinds).slice(0, 300));
     const litBefore2 = ww.hops.filter(x => x.provider === 'literouter' && x.source === 'catalog').length;
     setScenario({ mode: 'nonstream', modelObjects: [] });
     r = await fetch(BASE + '/admin/api/warnings/check', { method: 'POST', headers: admin2, body: JSON.stringify({ provider: 'literouter' }) }); j = await r.json();
     check('catalog: an EMPTY list from the provider is ignored — it never flags everything as gone', /empty list/.test(j.results?.literouter || '') && j.hops.filter(x => x.provider === 'literouter' && x.source === 'catalog').length === litBefore2, JSON.stringify(j.results));
-    setScenario({ mode: 'nonstream', models: ['deepseek-v4.1-flash-cheap:free', 'deepseek-v4.1-flash-1017:free', 'qwen3.6-27b:free'] });
+    setScenario({ mode: 'nonstream', models: ['deepseek-flash-cheap:free', 'deepseek-v4.1-flash-1017:free', 'qwen3.6-27b:free'] });
     r = await fetch(BASE + '/admin/api/warnings/check', { method: 'POST', headers: admin2, body: JSON.stringify({ provider: 'literouter' }) }); j = await r.json();
     check('catalog: when a model comes back it is cleared (the "Check now" button works)', j.results?.literouter === 'ok' && !warnFor(j, 'literouter', 'deepseek-v4.1-flash-1017:free') && warnFor(j, 'literouter', 'qwen3.6-27b:free')?.source !== 'catalog' && typeof j.catalogCheckedAt?.literouter === 'string', JSON.stringify({ r: j.results, a: warnFor(j, 'literouter', 'deepseek-v4.1-flash-1017:free'), b: warnFor(j, 'literouter', 'qwen3.6-27b:free'), c: j.catalogCheckedAt }));
     setScenario({ mode: 'nonstream', modelObjects: [{ id: 'models/gemini-9-flash-preview' }, { id: 'models/gemini-2.5-flash' }] });
@@ -1033,7 +1101,7 @@ async function main() {
 
     // ══ a hop that is already switched off (status not "active") needs no warning ══
     await addHop('zz-dep', { provider: 'literouter', model: 'brand-new-thing2:free', status: 'deprecated' });
-    setScenario({ mode: 'nonstream', models: ['deepseek-v4.1-flash-cheap:free'] });
+    setScenario({ mode: 'nonstream', models: ['deepseek-flash-cheap:free'] });
     r = await fetch(BASE + '/admin/api/warnings/check', { method: 'POST', headers: admin2, body: JSON.stringify({ provider: 'literouter' }) }); j = await r.json();
     check('warnings: a deprecated hop gets no warning, neither from the saved table nor from the live list', !warnFor(await getWarn(), 'literouter', 'brand-new-thing2:free') && !warnFor(j, 'literouter', 'brand-new-thing2:free'), JSON.stringify(warnFor(j, 'literouter', 'brand-new-thing2:free')));
     await addHop('zz-dep', { provider: 'literouter', model: 'brand-new-thing2:free', status: 'active' });

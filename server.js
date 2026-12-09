@@ -5,6 +5,7 @@
 // picks up when you call.
 const express = require('express');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const cors = require('cors');
 const axios = require('axios');
 const fs = require('fs');
@@ -143,6 +144,25 @@ const LOG_PROMPT_CONTENT = process.env.LOG_PROMPT_CONTENT !== 'false';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Keep-alive for streaming requests that wait a long time for the model's first output (a queued NVIDIA hop can take
+// minutes). Some hosts cut a connection that has sent no data for a while (Railway: 5 minutes). After
+// QP_KEEPALIVE_AFTER_MS of silence the proxy starts sending an SSE comment (": keep-alive") every QP_KEEPALIVE_EVERY_MS
+// until the first real output arrives. SSE parsers ignore comment lines. 0 turns it off. Streaming requests only.
+const KEEPALIVE_AFTER_MS = process.env.QP_KEEPALIVE_AFTER_MS === undefined ? 200000 : (Number(process.env.QP_KEEPALIVE_AFTER_MS) || 0);
+const KEEPALIVE_EVERY_MS = Number(process.env.QP_KEEPALIVE_EVERY_MS) || 20000;
+
+// JSON reply with gzip when the browser accepts it. The Admin log can be hundreds of kB of text, re-sent whenever it changes
+// while the Admin page is open; gzip makes that roughly ten times smaller. Express still adds an ETag, so an unchanged log is
+// still answered with a tiny 304.
+function sendJsonGz(req, res, obj) {
+  const body = JSON.stringify(obj);
+  res.vary('Accept-Encoding');
+  res.type('application/json');
+  if (body.length < 2048 || !/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) return res.send(body);
+  res.set('Content-Encoding', 'gzip');
+  return res.send(zlib.gzipSync(body, { level: 4 }));
+}
 // Render (and most PaaS) put one reverse proxy hop in front of this app.
 // Without this, req.ip is Render's edge IP for every single request —
 // which would make the per-IP admin lockout below just as global as the
@@ -299,7 +319,10 @@ function literouterUsage(keyIndex, model) {
 // slug — no manual tagging needed per hop, current or future. An
 // explicit "literouterTier" on a hop still overrides the guess, in case
 // Literouter ever ships something that doesn't follow this rule.
-const LITEROUTER_PREMIUM_DAILY_CAP = Number(process.env.LITEROUTER_PREMIUM_DAILY_CAP ?? 50);
+const LITEROUTER_COOLDOWN_MS = Number(process.env.LITEROUTER_COOLDOWN_MS ?? 8000);   // per-key gap Literouter enforces
+const literouterLastSend = new Map();        // key index -> ms of last send
+const literouterCooldownLogged = new Set();
+const LITEROUTER_PREMIUM_DAILY_CAP =Number(process.env.LITEROUTER_PREMIUM_DAILY_CAP ?? 50);
 
 function isLiterouterPremium(providerConfig) {
   if (providerConfig.literouterTier === 'premium') return true;
@@ -1438,12 +1461,15 @@ function googleWindowState(model, keyIndex) {
 // this specific model — only the dimensions actually set on the hop are
 // checked at all, so a hop with none of these fields behaves exactly
 // like today (unlimited, no tracking).
-function checkGoogleWindow(model, keyIndex, hop, estimatedTokens) {
+// `soft` = only the token budget may block. A request refused over tokens still spends a use at Google ("it will not answer AND
+// it uses a use"), so that one is guarded locally; rpm / rpd running out only makes Google answer 429, which is its call to make,
+// so with soft=true those two are still COUNTED (for the display and for picking the emptiest key) but never block.
+function checkGoogleWindow(model, keyIndex, hop, estimatedTokens, soft) {
   const state = googleWindowState(model, keyIndex);
   const nowMinute = Math.floor(Date.now() / 60000);
   if (hop.rpm) {
     if (state.rpmWindowMinute !== nowMinute) { state.rpmWindowMinute = nowMinute; state.rpmCount = 0; }
-    if (state.rpmCount >= hop.rpm) return { ok: false, reason: `rpm:${state.rpmCount}/${hop.rpm}`, note: `rpm limit reached (${state.rpmCount}/${hop.rpm} requests this minute)`, retryAfterS: secsToNextMinute() };
+    if (!soft && state.rpmCount >= hop.rpm) return { ok: false, reason: `rpm:${state.rpmCount}/${hop.rpm}`, note: `rpm limit reached (${state.rpmCount}/${hop.rpm} requests this minute)`, retryAfterS: secsToNextMinute() };
   }
   if (hop.tpm) {
     if (state.tpmWindowMinute !== nowMinute) { state.tpmWindowMinute = nowMinute; state.tpmTokens = 0; }
@@ -1451,7 +1477,7 @@ function checkGoogleWindow(model, keyIndex, hop, estimatedTokens) {
       const used = state.tpmTokens || 0;
       // Would it fit in an EMPTY minute? Then waiting helps; if not, no wait ever will.
       const fitsWhenEmpty = estimatedTokens <= hop.tpm;
-      return { ok: false, reason: `tpm:${used}+${estimatedTokens}>${hop.tpm}`,
+      return { ok: false, hard: true, reason: `tpm:${used}+${estimatedTokens}>${hop.tpm}`,
         note: fitsWhenEmpty
           ? `tpm limit: ${fmtN(used)} of ${fmtN(hop.tpm)} input tokens already used this minute and this request needs ≈ ${fmtN(estimatedTokens)}`
           : `request ≈ ${fmtN(estimatedTokens)} input tokens is bigger than this model's whole ${fmtN(hop.tpm)}/min limit, so it can never fit — shorten the prompt`,
@@ -1461,7 +1487,7 @@ function checkGoogleWindow(model, keyIndex, hop, estimatedTokens) {
   if (hop.rpd) {
     const today = pacificDayKey();
     if (state.rpdDay !== today) { state.rpdDay = today; state.rpdCount = 0; }
-    if (state.rpdCount >= hop.rpd) return { ok: false, reason: `rpd:${state.rpdCount}/${hop.rpd}`, note: `daily limit reached (${state.rpdCount}/${hop.rpd} requests today) — resets at midnight Pacific` };
+    if (!soft && state.rpdCount >= hop.rpd) return { ok: false, reason: `rpd:${state.rpdCount}/${hop.rpd}`, note: `daily limit reached (${state.rpdCount}/${hop.rpd} requests today) — resets at midnight Pacific` };
   }
   if (hop.rpm) state.rpmCount = (state.rpmCount || 0) + 1;
   if (hop.tpm) state.tpmTokens = (state.tpmTokens || 0) + estimatedTokens;
@@ -1486,10 +1512,35 @@ function refundGoogleWindow(model, keyIndex, hop, estimatedTokens, at) {
   if (hop.rpd && state.rpdDay === pacificDayKey(new Date(at)) && state.rpdCount > 0) state.rpdCount -= 1;
   markUsageStateDirty();
 }
+// What each Google request cost, so calibration tests can compare "did this one count?" with what the dashboard says.
+// counted = our counters kept the use (success, or a failure that still spends quota); refunded = we gave it back (5xx / never arrived).
+const googleUseLog = [];
+const googleCalibration = {};   // model -> { n, est, actual }  (our token estimate vs the prompt_tokens Google reported)
+function noteGoogleUse(model, keyIndex, status, counted, estTokens, extra) {
+  googleUseLog.push({ at: Date.now(), model, key: keyIndex, status: status || null, counted, estTokens, ...(extra || {}) });
+  if (googleUseLog.length > 200) googleUseLog.shift();
+}
+// A real answer tells us the true input-token count: swap our estimate for it in this minute's window, and remember how far off we were.
+function reconcileGoogleTokens(model, keyIndex, hop, estTokens, actual, at) {
+  if (!Number.isFinite(actual) || actual < 0 || !estTokens) return;
+  const c = googleCalibration[model] || (googleCalibration[model] = { n: 0, est: 0, actual: 0 });
+  c.n++; c.est += estTokens; c.actual += actual;
+  const state = googleWindowState(model, keyIndex);
+  if (hop.tpm && state.tpmWindowMinute === Math.floor(at / 60000)) { state.tpmTokens = Math.max(0, (state.tpmTokens || 0) + (actual - estTokens)); markUsageStateDirty(); }
+}
+// Which failures still cost a use at Google. Not settled: the probe report says "failed attempts count" for Google, while
+// 5xx / connection failures that never reached a model should not. So it is a setting, to be calibrated with real tests:
+// provider-limits.json -> google.usageRules.refundOn, any of "5xx", "network", "4xx", "429", or an exact status like 524.
+// Default = "5xx" + "network" (what the code always did). Everything not listed counts as a used request.
+function googleRefundRules() {
+  const r = PROVIDER_LIMITS && PROVIDER_LIMITS.google && PROVIDER_LIMITS.google.usageRules && PROVIDER_LIMITS.google.usageRules.refundOn;
+  return Array.isArray(r) ? r.map(String) : ['5xx', 'network'];
+}
 function failureSpendsNoGoogleQuota(err) {
+  const rules = googleRefundRules();
   const st = err && err.response && err.response.status;
-  if (st) return st >= 500;
-  return ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'EHOSTUNREACH'].includes(err && err.code);
+  if (st) return rules.includes(String(st)) || (st >= 500 && rules.includes('5xx')) || (st >= 400 && st < 500 && rules.includes('4xx')) || (st === 429 && rules.includes('429'));
+  return rules.includes('network') && ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNRESET', 'EHOSTUNREACH'].includes(err && err.code);
 }
 
 // Returns { key, keyIndex } for the first Google key with room left for
@@ -1515,6 +1566,17 @@ function pickGoogleKey(model, hop, estimatedTokens, why) {
       return { key: GOOGLE_KEYS[idx], keyIndex: idx };
     }
     if (Array.isArray(why) && chk.reason) why.push(chk);
+  }
+  // Nobody has room by OUR count. Only the token budget may stop the request (see checkGoogleWindow); for rpm / rpd the
+  // count is just our estimate of what Google thinks, so send to the key with the most daily room and let Google decide.
+  const order = GOOGLE_KEYS.map((_, i) => i).sort((a, b) => (googleWindowState(model, a).rpdCount || 0) - (googleWindowState(model, b).rpdCount || 0));
+  for (const idx of order) {
+    const chk = checkGoogleWindow(model, idx, hop, estimatedTokens, true);
+    if (chk.ok) {
+      googleModelCursor[model] = idx;
+      if (Array.isArray(why)) why.length = 0;
+      return { key: GOOGLE_KEYS[idx], keyIndex: idx, soft: true };
+    }
   }
   return null;
 }
@@ -2292,9 +2354,8 @@ function hopHasRoomNow(pc, nimRequest) {
       const nowMinute = Math.floor(Date.now() / 60000);
       return GOOGLE_KEYS.some((_, i) => {
         const st = googleWindowState(pc.model, i);
-        if (pc.rpm && st.rpmWindowMinute === nowMinute && (st.rpmCount || 0) >= pc.rpm) return false;
+        // rpm / rpd running out never blocks a Google request (Google decides); only the token budget does
         if (pc.tpm && ((st.tpmWindowMinute === nowMinute ? (st.tpmTokens || 0) : 0) + est > pc.tpm)) return false;
-        if (pc.rpd && st.rpdDay === pacificDayKey() && (st.rpdCount || 0) >= pc.rpd) return false;
         return true;
       });
     }
@@ -2525,6 +2586,24 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
           break;
         }
       }
+      // Literouter answers 403 to a second request from the same account inside its cooldown (built in on their side;
+      // observed ~7 s, stated as 8 s). Wait it out BEFORE sending instead of spending a refused try.
+      if (pickedLiterouterKey) {
+        const ki = pickedLiterouterKey.keyIndex;
+        let w;
+        while ((w = (literouterLastSend.get(ki) || 0) + LITEROUTER_COOLDOWN_MS - Date.now()) > 0) {
+          if (opts.clientGone && opts.clientGone(providerConfig, attemptNum > 1 || hopIdx > 0)) {
+            attempts.push({ provider: providerConfig.provider, model: providerConfig.model, outcome: 'failed', reason: 'CLIENT_GONE' });
+            const gone = new Error('Client disconnected while waiting out the Literouter cooldown — stopped');
+            gone.tag = 'CLIENT_GONE'; gone.response = { status: 499 }; gone.attempts = attempts;
+            throw gone;
+          }
+          if (!literouterCooldownLogged.has(ki)) { literouterCooldownLogged.add(ki); log('INFO', `[cooldown] literouter key #${ki + 1} — holding ${shortDuration(w)} (Literouter refuses a second request inside ${LITEROUTER_COOLDOWN_MS / 1000}s)`); }
+          await sleep(Math.min(w, 500));
+        }
+        literouterCooldownLogged.delete(ki);
+        literouterLastSend.set(ki, Date.now());
+      }
       // Same idea as Literouter above: re-picked every attempt so a
       // retry rotates to a different Google key instead of hammering the
       // one that just hit its rpm/tpm/rpd ceiling. Only actually checks
@@ -2585,13 +2664,14 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
             signal: opts.signal ? AbortSignal.any([opts.signal, attemptCtl.signal]) : attemptCtl.signal
           }
         );
+        if (pickedGoogleKey) noteGoogleUse(providerConfig.model, pickedGoogleKey.keyIndex, response.status, true, googleEstTokens, pickedGoogleKey.soft ? { sentOverOurCount: true } : null);
         trackUsage(providerConfig.provider, providerConfig.model, true);
         clearRequestWarning(providerConfig);   // it answered: whatever the provider said before is out of date
         attempts.push({
           provider: providerConfig.provider, model: providerConfig.model, outcome: 'used',
           ...(attemptNum > 1 ? { retries: attemptNum - 1 } : {})
         });
-        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, attempts };
+        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, attempts, ...(pickedGoogleKey ? { google: { hop: providerConfig, keyIndex: pickedGoogleKey.keyIndex, est: googleEstTokens, at: googleReservedAt } } : {}) };
 
       } catch (err) {
         const status = err.response?.status;
@@ -2604,8 +2684,10 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
         const reasonStr = cls.detail ? `${cls.tag} · ${cls.detail}` : cls.tag;
         const reasonWithMsg = cls.providerMessage ? `${reasonStr} — "${cls.providerMessage}"` : reasonStr;
         const who = hopLabel(providerConfig);
-        if (pickedGoogleKey && failureSpendsNoGoogleQuota(err)) {
-          refundGoogleWindow(providerConfig.model, pickedGoogleKey.keyIndex, providerConfig, googleEstTokens, googleReservedAt);
+        if (pickedGoogleKey) {
+          const refund = failureSpendsNoGoogleQuota(err);
+          noteGoogleUse(providerConfig.model, pickedGoogleKey.keyIndex, status, !refund, googleEstTokens, { error: true });
+          if (refund) refundGoogleWindow(providerConfig.model, pickedGoogleKey.keyIndex, providerConfig, googleEstTokens, googleReservedAt);
         }
         // Google says exactly which quota it hit and its value; if that differs from
         // what we have saved, fix it and flag the whole table as possibly outdated.
@@ -2866,8 +2948,11 @@ app.post('/v1/chat/completions', async (req, res) => {
   // (see canFinishAfterDisconnect). stopped: the admin pressed Stop on such a request.
   let detached = false, detachedAt = 0, stopped = false;
   let log = logWith(rid);   // every line this request writes carries #rid (and, once the key is known, the user's name)
-  let waitTimer = null;
-  const clearWait = () => { if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; } };
+  let waitTimer = null, keepAliveTimer = null, keepAliveSent = false, outputSeen = false;
+  const clearWait = () => {
+    if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+    if (keepAliveTimer) { clearTimeout(keepAliveTimer); keepAliveTimer = null; }
+  };
   const userKey = bearerKey(req);
   const keyMap = buildKeyMap();
   const userName = keyMap[userKey]?.name || 'unknown';
@@ -3031,14 +3116,32 @@ app.post('/v1/chat/completions', async (req, res) => {
       }, Math.max(0, waitAt(waitN) - (Date.now() - reqStartedAt)));
     };
     scheduleWait();
+    if (stream && KEEPALIVE_AFTER_MS > 0) {
+      const beat = () => {
+        keepAliveTimer = null;
+        if (firstOutputAt || clientGone || res.writableEnded || res.destroyed) return;
+        try {
+          if (!res.headersSent) {
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('X-Accel-Buffering', 'no');
+            res.flushHeaders();
+          }
+          res.write(': keep-alive\n\n');
+          if (!keepAliveSent) { keepAliveSent = true; log('INFO', `[${userName}] sending keep-alive pings to the client while the model is still silent`); }
+        } catch (_) { /* client gone */ }
+        keepAliveTimer = setTimeout(beat, KEEPALIVE_EVERY_MS);
+      };
+      keepAliveTimer = setTimeout(beat, Math.max(0, KEEPALIVE_AFTER_MS - (Date.now() - reqStartedAt)));
+    }
     const markFirstOutput = () => {
       if (firstOutputAt) return;
-      firstOutputAt = Date.now();
+      firstOutputAt = Date.now(); outputSeen = true;
       clearWait();
       if (firstOutputAt - reqStartedAt >= WAIT_FIRST_MS) log('INFO', `[${userName}] ✓ first output arrived after ${shortDuration(firstOutputAt - reqStartedAt)}`);
     };
 
-    const { response, usedProvider, usedModel, sentMaxTokens, attempts } = await makeAPICall(model, nimRequest, stream || false, {
+    const { response, usedProvider, usedModel, sentMaxTokens, attempts, google } = await makeAPICall(model, nimRequest, stream || false, {
       // afterTry: a retry or the next hop is about to start. Nobody is waiting for the reply, so a failed try ends the request
       // (only the try already in flight is allowed to finish); a first try on this hop may still start if the hop can finish.
       clientGone: (pc, afterTry) => clientGone || stopped || (detached && (afterTry || !canFinishAfterDisconnect(pc || currentHopCfg))), signal: abortCtl.signal, rid,
@@ -3071,13 +3174,13 @@ app.post('/v1/chat/completions', async (req, res) => {
     // every hop that was tried, in order, with what happened to it.
     // X-QProxy-Used is always present; X-QProxy-Fallback-Path only appears
     // when at least one earlier hop was skipped or failed first.
-    res.setHeader('X-QProxy-Used', `${usedProvider}/${usedModel}`);
+    if (!res.headersSent) res.setHeader('X-QProxy-Used', `${usedProvider}/${usedModel}`);
     const priorHops = (attempts || []).filter(a => a.outcome !== 'used');
     if (priorHops.length) {
       const pathStr = (attempts || [])
         .map(a => `${a.provider}/${a.model}:${a.outcome}${a.reason ? `(${a.reason})` : ''}`)
         .join(' -> ');
-      res.setHeader('X-QProxy-Fallback-Path', pathStr);
+      if (!res.headersSent) res.setHeader('X-QProxy-Fallback-Path', pathStr);
       log('INFO', `[${userName}] fallback path: ${pathStr}`);
     }
 
@@ -3088,9 +3191,11 @@ app.post('/v1/chat/completions', async (req, res) => {
     }
 
     if (stream) {
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Connection', 'keep-alive');
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+      }
 
       let buffer = '';
       let thinkBuffer = '';
@@ -3449,6 +3554,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       logStitchedText('THINK', `[${userName}] reasoning`, finalReasoning, rid, userName);
       logStitchedText('REPLY', `[${userName}] reply`, content, rid, userName);
 
+      if (google && Number.isFinite(response.data?.usage?.prompt_tokens)) reconcileGoogleTokens(google.hop.model, google.keyIndex, google.hop, google.est, response.data.usage.prompt_tokens, google.at);
       const openaiResponse = {
         id: `chatcmpl-${Date.now()}`,
         object: 'chat.completion',
@@ -3501,7 +3607,22 @@ app.post('/v1/chat/completions', async (req, res) => {
     // One line: what failed, the provider's own one-line message, status and
     // retry info. The raw body is only added when nothing readable came out of it.
     log('ERROR', `[${userName}] [${cls.tag}] ${cls.tag === 'NO_HOP' ? shownMsg : `${where} — ${shownMsg}`}${detailBits && cls.tag !== 'NO_HOP' ? ` (${detailBits})` : ''}${cls.providerMessage || !rawBody ? '' : ` | body: ${errorBody}`}`);
-    if (res.headersSent) { try { res.end(); } catch (_) { /* already closed */ } return; }
+    if (res.headersSent) {
+      try {
+        // The keep-alive had already sent "200 OK" before the model answered, so the status code can't carry this error any
+        // more: put it in the stream instead (same text the client would have got as a normal error).
+        if (keepAliveSent && !outputSeen && !res.writableEnded && !res.destroyed) {
+          const httpStatus = error.response?.status || cls.httpStatus || 500;
+          const msg = cls.tag === 'NO_HOP'
+            ? `[Q-Proxy · NO_HOP] ${shownMsg}`
+            : `[Q-Proxy · ${cls.tag}] ${where}: ${shownMsg}${detailBits ? ` (${detailBits})` : ''}${cls.hint ? ` — ${cls.hint}` : ''}`;
+          res.write('data: ' + JSON.stringify({ error: { message: msg, type: cls.type, tag: cls.tag, code: httpStatus, provider_message: cls.providerMessage || null } }) + '\n\n');
+          res.write('data: [DONE]\n\n');
+        }
+        res.end();
+      } catch (_) { /* already closed */ }
+      return;
+    }
     if (multiHop && Array.isArray(error.attempts) && error.attempts.length) {
       const pathStr = error.attempts.map(a => `${a.provider}/${a.model}:${a.outcome}${a.reason ? `(${a.reason})` : ''}`).join(' -> ');
       res.setHeader('X-QProxy-Fallback-Path', pathStr);
@@ -3745,6 +3866,46 @@ app.get('/admin/api/github-status', requireAdmin, (req, res) => {
 // ── It deliberately does NOT ask OpenRouter for another quota and does
 //    not pretend that an unavailable provider balance exists.
 // ============================================================
+// ── Key pools ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// A "pool" is one daily counter per API key that several requests draw from. Which key a pool is draining is its cursor;
+// the Admin panel can move that cursor ("use this key now"). Three kinds exist today, and a future provider just adds one here:
+//   shared     one pool for EVERY model of the provider (OpenRouter: 50/day per key)     -> id "openrouter"
+//   shared     one pool for every PREMIUM model (Literouter Basic: 50/day per key)       -> id "literouter-premium"
+//   per-model  a model with its own daily cap per key (Literouter ":free" with a cap)    -> id "literouter-model:<model>"
+// Literouter models that are always free (no cap) draw from no pool and need no key choice.
+const POOL_MODEL_PREFIX = 'literouter-model:';
+function keyPoolList() {
+  const orToday = dayKeyAtUtcHourOffset(OPENROUTER_RESET_UTC_HOUR);
+  const pools = [];
+  if (OPENROUTER_KEYS.length) pools.push({
+    id: 'openrouter', kind: 'shared', provider: 'openrouter', cap: OPENROUTER_DAILY_CAP,
+    label: 'OpenRouter — one count shared by every OpenRouter model',
+    active: openrouterKeyIndex % OPENROUTER_KEYS.length,
+    keys: OPENROUTER_KEYS.map((_, i) => ({ envName: OPENROUTER_KEY_ENTRIES[i].envName, used: openrouterKeyState[i].day === orToday ? openrouterKeyState[i].count : 0, cap: OPENROUTER_DAILY_CAP }))
+  });
+  if (LITEROUTER_KEYS.length) {
+    pools.push({ id: 'literouter-premium', kind: 'shared', provider: 'literouter', cap: LITEROUTER_PREMIUM_DAILY_CAP,
+      label: 'Literouter premium — one count shared by every premium model',
+      active: literouterPremiumRotationIndex % LITEROUTER_KEYS.length, keys: literouterPremiumSnapshot() });
+    for (const m of literouterCapSnapshot()) pools.push({ id: POOL_MODEL_PREFIX + m.model, kind: 'per-model', provider: 'literouter', model: m.model, cap: m.dailyCap,
+      label: `Literouter ${m.model} — its own count per key`, active: (literouterFreeModelCursor[m.model] || 0) % LITEROUTER_KEYS.length, keys: m.keys });
+  }
+  return pools;
+}
+app.post('/admin/api/usage/pin', requireAdmin, (req, res) => {
+  const id = String(req.body?.pool || ''), idx = Number(req.body?.keyIndex);
+  const pool = keyPoolList().find(p => p.id === id);
+  if (!pool) return res.status(404).json({ error: { message: `No such key pool "${id}".`, type: 'invalid_request_error', code: 404 } });
+  if (!Number.isInteger(idx) || idx < 0 || idx >= pool.keys.length) return res.status(400).json({ error: { message: `keyIndex must be 0-${pool.keys.length - 1}.`, type: 'invalid_request_error', code: 400 } });
+  maybeResetLiterouterCursors();   // roll the day first, or the first request of a new day would wipe the pick
+  if (id === 'openrouter') openrouterKeyIndex = idx;
+  else if (id === 'literouter-premium') literouterPremiumRotationIndex = idx;
+  else literouterFreeModelCursor[pool.model] = idx;
+  markUsageStateDirty();
+  log('INFO', `[pool] ${id} now drains ${pool.keys[idx].envName} first (picked in Admin)`);
+  res.json({ ok: true, pool: keyPoolList().find(p => p.id === id) });
+});
+
 app.get('/admin/api/usage', requireAdmin, async (req, res) => {
   const keyMap = buildKeyMap();
   const now = Date.now();
@@ -3771,11 +3932,14 @@ app.get('/admin/api/usage', requireAdmin, async (req, res) => {
     // Per-model, per-key breakdown for Literouter models that have a
     // dailyCap set — this is what the Admin dashboard renders as
     // "12/30 (LITEROUTER_KEY_1)  0/30 (LITEROUTER_KEY_2)" rows.
+    keyPools: keyPoolList(),
     literouterCappedModels: literouterCapSnapshot(),
     // One shared 50/day-per-key pool across every "premium" hop, separate
     // from the per-model buckets above.
     literouterPremiumPool: literouterPremiumSnapshot(),
     googleUsage: googleUsageSnapshot(),
+    googleUseLog: googleUseLog.slice(-50).reverse(),
+    googleCalibration: Object.fromEntries(Object.entries(googleCalibration).map(([m, c]) => [m, { requests: c.n, estimated: c.est, actual: c.actual, ratio: c.est ? +(c.actual / c.est).toFixed(3) : null }])),
     providerResets: providerResetInfo()
   });
 });
@@ -3937,7 +4101,7 @@ app.get('/admin/api/logs', requireAdmin, (req, res) => {
   // just render top-to-bottom like every other log viewer/terminal,
   // instead of newest-on-top which reads backwards.
   const mostRecent = filtered.slice(0, limit);
-  res.json({ logs: mostRecent.reverse(), total: recentLogs.length, capacity: RECENT_LOGS_MAX });
+  sendJsonGz(req, res, { logs: mostRecent.reverse(), total: recentLogs.length, capacity: RECENT_LOGS_MAX });
 });
 
 // ── Hop warnings: what is still configured but gone / turned paid / changed ──
@@ -4113,12 +4277,7 @@ app.get('/admin/api/limits/table/:provider', requireAdmin, (req, res) => {
   const meta = provider === 'literouter' ? { freeContextTokens: sec.freeContextTokens ?? null, basicDailyPremiumCredits: sec.basicDailyPremiumCredits ?? null, basicMaxContextTokens: sec.basicMaxContextTokens ?? null } : null;
   res.json({ provider, capturedAt: sec.capturedAt || null, source: sec.source || null, rows, meta });
 });
-app.put('/admin/api/limits/table/:provider', requireAdmin, async (req, res) => {
-  const provider = req.params.provider;
-  if (!['google', 'literouter'].includes(provider)) return res.status(400).json({ error: { message: 'Only google and literouter have a saved limit table.' } });
-  const { models, metaOut, problems } = cleanLimitRows(provider, req.body && req.body.rows, req.body && req.body.meta);
-  if (problems.length) return res.status(400).json({ error: { message: problems.slice(0, 6).join('; ') } });
-  if (!Object.keys(models).length) return res.status(400).json({ error: { message: 'Refusing to save an empty table.' } });
+async function applyLimitTable(provider, models, metaOut, extra) {
   if (!PROVIDER_LIMITS[provider]) PROVIDER_LIMITS[provider] = { models: {} };
   const sec = PROVIDER_LIMITS[provider];
   const before = JSON.stringify(sec.models || {});
@@ -4128,6 +4287,7 @@ app.put('/admin/api/limits/table/:provider', requireAdmin, async (req, res) => {
   Object.assign(sec.models, models);
   Object.assign(sec, metaOut);
   sec.capturedAt = new Date().toISOString().slice(0, 10);
+  if (extra && Array.isArray(extra.standardOnly)) sec.standardOnly = extra.standardOnly;
   let hopChanges = 0;
   if (provider === 'google') {
     const plan = planGoogleHopUpdates(sec.models);
@@ -4145,11 +4305,81 @@ app.put('/admin/api/limits/table/:provider', requireAdmin, async (req, res) => {
   if (provider === 'google') googleLimitMismatches = [];
   markUsageStateDirty();
   const changed = JSON.stringify(sec.models) !== before;
-  const msg = `Q-Proxy admin: edit ${provider} limits by hand (${Object.keys(models).length} rows${hopChanges ? `, ${hopChanges} hop value(s)` : ''})`;
+  const msg = `Q-Proxy admin: ${(extra && extra.reason) || `edit ${provider} limits by hand`} (${Object.keys(models).length} rows${hopChanges ? `, ${hopChanges} hop value(s)` : ''})`;
   const syncLimits = await githubSyncFile(GITHUB_LIMITS_PATH, fs.readFileSync(PROVIDER_LIMITS_PATH, 'utf8'), msg);
   const syncModels = hopChanges ? await saveModels(MODEL_MAPPING, msg) : { ok: true, skipped: true };
   log('INFO', `[admin] ${msg}${syncLimits.ok ? ' (synced to GitHub)' : ''}`);
-  res.json({ ok: true, rows: Object.keys(models).length, changed, hopChanges, capturedAt: sec.capturedAt, githubSync: { limits: syncLimits, models: syncModels } });
+  return { ok: true, rows: Object.keys(models).length, changed, hopChanges, capturedAt: sec.capturedAt, githubSync: { limits: syncLimits, models: syncModels } };
+}
+app.put('/admin/api/limits/table/:provider', requireAdmin, async (req, res) => {
+  const provider = req.params.provider;
+  if (!['google', 'literouter'].includes(provider)) return res.status(400).json({ error: { message: 'Only google and literouter have a saved limit table.' } });
+  const { models, metaOut, problems } = cleanLimitRows(provider, req.body && req.body.rows, req.body && req.body.meta);
+  if (problems.length) return res.status(400).json({ error: { message: problems.slice(0, 6).join('; ') } });
+  if (!Object.keys(models).length) return res.status(400).json({ error: { message: 'Refusing to save an empty table.' } });
+  res.json(await applyLimitTable(provider, models, metaOut, null));
+});
+
+// ── Paste the Literouter model cards (text copied from the Literouter models page) ──
+// One block per card: an id line (deepseek-v4.1-flash:free), then lines such as
+//   "Daily limit:" / "100 on the Basic tier, ∞ on paid tiers"   -> free cap on Basic (∞ = unlimited)
+//   "Limited usage on the Basic tier"                           -> paid version usable on Basic
+//   "Requires the Standard plan or permanent credit."           -> NOT usable on Basic
+//   "Cost 1.4x flat" / "Cost 0x"                                -> credit multiplier
+// Unlike the Google paste this REPLACES the saved Literouter table: models missing from the paste are removed (Literouter retires models).
+const LIT_ID_RE = /^[a-z0-9][a-z0-9._-]*(:[a-z0-9._-]+)*$/;
+const LIT_NOT_ID = /^(free|standard|chat|cost|daily|limit|basic|plus|pro|new|beta|tools?|vision|reasoning|image|audio)$/i;
+function parseLiterouterPaste(text) {
+  const lines = String(text || '').split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const blocks = [];
+  for (const l of lines) {
+    if (LIT_ID_RE.test(l) && !LIT_NOT_ID.test(l) && /[-.:]/.test(l) && /[a-z]/.test(l)) blocks.push({ id: l, text: [] });
+    else if (blocks.length) blocks[blocks.length - 1].text.push(l);
+  }
+  const by = {};
+  const standardOnly = [];
+  for (const b of blocks) {
+    const t = b.text.join(' ');
+    const { base, variants } = literouterBaseAndVariants(b.id);
+    const std = /requires the standard plan|requires the (plus|pro)\b|permanent credit/i.test(t);
+    const cost = (t.match(/cost\s*([\d.]+)\s*x/i) || [])[1];
+    if (/:(full-context|payg|\d+k-context)(:|$)/.test(b.id)) { if (std && !standardOnly.includes(b.id)) standardOnly.push(b.id); continue; }
+    const row = by[base] || (by[base] = { key: base, hasFree: false, freeDailyCap: null, premiumBasic: false, premiumCost: null, uncensored: true });
+    if (variants.includes('free')) {
+      row.hasFree = true;
+      const cap = (t.match(/daily limit:?\s*(∞|[\d,]+)\s*on the basic/i) || [])[1];
+      row.freeDailyCap = (!cap || cap === '∞') ? null : Number(cap.replace(/,/g, ''));
+    } else if (!variants.length) {
+      row.premiumBasic = !std;
+      if (cost != null) row.premiumCost = Number(cost);
+    }
+  }
+  return { rows: Object.values(by), standardOnly, cards: blocks.length };
+}
+function planLiterouterPaste(text) {
+  const parsed = parseLiterouterPaste(text);
+  if (parsed.rows.length < 1) return { error: `Couldn't find any Literouter model cards in what you pasted (found ${parsed.cards}). Select the cards on the Literouter models page, copy, and paste here.` };
+  const old = (PROVIDER_LIMITS.literouter && PROVIDER_LIMITS.literouter.models) || {};
+  const neu = Object.fromEntries(parsed.rows.map(({ key, ...v }) => [key, v]));
+  const added = Object.keys(neu).filter(k => !old[k]);
+  const removed = Object.keys(old).filter(k => !neu[k]);
+  const changed = Object.keys(neu).filter(k => old[k] && JSON.stringify(old[k]) !== JSON.stringify({ ...old[k], ...neu[k] }));
+  const hopsAffected = [];
+  for (const [id, entry] of Object.entries(MODEL_MAPPING || {})) for (let h = entry, d = 0; h && d++ < 50; h = h.fallback) {
+    if (h.provider === 'literouter' && removed.includes(literouterBaseAndVariants(h.model).base)) { hopsAffected.push(id); break; }
+  }
+  return { parsed, neu, added, removed, changed, hopsAffected };
+}
+app.post('/admin/api/limits/literouter/preview', requireAdmin, (req, res) => {
+  const plan = planLiterouterPaste(req.body && req.body.text);
+  if (plan.error) return res.status(400).json({ error: { message: plan.error } });
+  res.json({ ok: true, cards: plan.parsed.cards, rows: plan.parsed.rows, standardOnly: plan.parsed.standardOnly, added: plan.added, removed: plan.removed, changed: plan.changed, hopsAffected: plan.hopsAffected });
+});
+app.post('/admin/api/limits/literouter/apply', requireAdmin, async (req, res) => {
+  const plan = planLiterouterPaste(req.body && req.body.text);
+  if (plan.error) return res.status(400).json({ error: { message: plan.error } });
+  const out = await applyLimitTable('literouter', plan.neu, {}, { reason: 'replace literouter limits from a paste of the model cards', standardOnly: plan.parsed.standardOnly });
+  res.json({ ...out, added: plan.added, removed: plan.removed, changed: plan.changed, hopsAffected: plan.hopsAffected });
 });
 
 // ── Model cards ──
@@ -4771,8 +5001,17 @@ function nestHops(hops) {
   return result;
 }
 
+// The vendor/provider prefix of a model id ("nvidia/llama-3.1-...", "z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro",
+// "models/gemini-...") is dropped from the suggested Admin id: the "-nv" / "-or" / "-g" suffix already says where it runs, and
+// the ids you named by hand have no vendor in front either (you renamed "moonshotai-kimi-k3.1-pro-nv" to "kimi-k3.1-pro-nv").
+// Only the last path segment is kept. Two models that end up with the same short name get the usual "-2".
+function stripProviderMark(model) {
+  const m = String(model || '').trim();
+  return m.split('/').filter(Boolean).pop() || m;
+}
+
 function buildSuggestedModelId(provider, model) {
-  const base = String(model || '')
+  const base = stripProviderMark(model)
     .toLowerCase()
     .replace(/^models\//, '')
     .replace(/[:/]+/g, '-')
@@ -5242,7 +5481,7 @@ app.get('/dashboard/api/logs', requireUser, (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || RECENT_LOGS_MAX, 1), RECENT_LOGS_MAX);
   const mine = recentLogs.filter(l => logVisibleToUser(l, req.userId) && (!levels.size || levels.has(l.level)) && (!ridQ || l.rid === ridQ));
   const out = mine.slice(0, limit).reverse().map(l => { const o = { ...l }; delete o.user; return o; });   // recentLogs is newest-first
-  res.json({ logs: out, total: mine.length, capacity: RECENT_LOGS_MAX });
+  sendJsonGz(req, res, { logs: out, total: mine.length, capacity: RECENT_LOGS_MAX });
 });
 app.get('/dashboard/api/logos', requireUser, (req, res) => {
   const logos = {};
