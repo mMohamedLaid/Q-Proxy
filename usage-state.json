@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-09T10:47:33.448Z",
+  "savedAt": "2026-12-09T11:03:24.247Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -376,12 +376,6 @@
       "source": "catalog",
       "since": "2026-12-07T20:14:08.145Z"
     },
-    "literouter|glm-5.4-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"glm-5.4-cheap:free\" is no longer listed, but \"glm-5.4-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-08T07:03:28.697Z"
-    },
     "literouter|deepseek-v4-pro-cheap:free": {
       "kind": "turned-paid",
       "detail": "\"deepseek-v4-pro-cheap:free\" is no longer listed, but \"deepseek-v4-pro-cheap\" is — it now costs credits",
@@ -396,14 +390,14 @@
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-09T10:47:21.480Z",
-    "zai": "2026-12-09T10:47:21.758Z",
-    "google": "2026-12-09T10:47:21.955Z",
-    "openrouter": "2026-12-09T10:47:22.543Z",
-    "literouter": "2026-12-09T10:47:23.639Z",
-    "amd": "2026-12-09T10:47:24.693Z",
-    "groq": "2026-12-09T10:47:23.918Z",
-    "crowllm": "2026-12-09T10:47:24.807Z"
+    "nvidia": "2026-12-09T11:03:12.033Z",
+    "zai": "2026-12-09T11:03:12.209Z",
+    "google": "2026-12-09T11:03:12.506Z",
+    "openrouter": "2026-12-09T11:03:13.344Z",
+    "literouter": "2026-12-09T11:03:14.548Z",
+    "amd": "2026-12-09T11:03:15.635Z",
+    "groq": "2026-12-09T11:03:14.798Z",
+    "crowllm": "2026-12-09T11:03:15.792Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
