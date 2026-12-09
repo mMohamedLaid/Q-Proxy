@@ -407,7 +407,7 @@
   .tier-chip.paid { background: rgba(255,120,90,.18); color: var(--broken); }
   .am-list { columns: 2 280px; font-family: var(--font-mono); font-size: 11px; padding: 4px 10px 8px; }
   .am-list div { break-inside: avoid; padding: 1px 0; word-break: break-all; }
-  /* collapsible sections (Model tester, Defaults, Reasoning schemas) */
+  /* collapsible sections: Model tester, Defaults and Reasoning schemas start collapsed; Models, Catalog, Usage, User activity and Logs start open */
   section[data-collapse] > .section-head { cursor: pointer; user-select: none; }
   section[data-collapse].collapsed > .section-head { margin-bottom: 0; }
   .sec-toggle { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 13px; width: 22px; padding: 0; margin-right: 4px; }
@@ -749,7 +749,7 @@
     </div>
   </section>
 
-  <section>
+  <section data-collapse="models">
     <div class="section-head"><h2>Models by provider</h2><span class="count split"><span id="model-count"></span><span id="model-visible-count"></span></span></div>
     <div class="user-only mine-bar" id="mine-bar">
       <button type="button" class="btn-primary" id="mine-new">+ New bundle</button>
@@ -797,7 +797,7 @@
     <div id="providers"></div>
   </section>
 
-  <section class="admin-only" id="tools-section">
+  <section class="admin-only" id="tools-section" data-collapse="catalog">
     <div class="section-head"><h2>Catalog, limits &amp; model cards</h2><span class="count">tools you open when you need them</span></div>
     <div class="row" style="gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn-secondary" id="tool-allmodels-btn">📚 All provider models</button>
@@ -812,7 +812,7 @@
     <div id="tool-lpaste" hidden class="tool-panel"></div>
   </section>
 
-  <section class="admin-only">
+  <section class="admin-only" data-collapse="usage">
     <div class="section-head"><h2>Usage &amp; credits</h2></div>
     <div class="usage-grid" id="usage-grid"></div>
     <details class="usage-table-wrap">
@@ -839,7 +839,7 @@
     <div class="tester-results" id="tester-results"></div>
   </section>
 
-  <section class="admin-only" id="user-activity">
+  <section class="admin-only" id="user-activity" data-collapse="activity">
     <div class="section-head"><h2>User activity</h2><span class="count" id="ua-count"></span></div>
     <p class="tester-help">The custom bundles users built on their dashboard, and a history of what each one created, changed or deleted. Pick the users you want to follow; nothing else is shown.</p>
     <div class="ua-bar">
@@ -852,7 +852,7 @@
     </div>
   </section>
 
-  <section>
+  <section data-collapse="logs">
     <div class="section-head"><h2>Logs</h2><span class="count"><span id="log-count"></span></span></div>
     <div class="logs-toolbar">
       <div class="log-chips" id="log-level-chips" role="group" aria-label="Show these levels">

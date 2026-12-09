@@ -669,6 +669,11 @@ else:
     check('clicking a collapsed section\'s header opens it, and its inner elements are still the same ones (id kept)', secState('defaults') === false && !!d.getElementById('defaults-body'));
     click(w, d.querySelector('section[data-collapse="defaults"] > .section-head'));
     check('clicking the header again collapses it', secState('defaults') === true);
+    check('Models, Catalog, Usage, User activity and Logs are collapsible too, and start open', ['models', 'catalog', 'usage', 'activity', 'logs'].every(k => secState(k) === false), ['models', 'catalog', 'usage', 'activity', 'logs'].map(secState).join());
+    click(w, d.querySelector('section[data-collapse="logs"] > .section-head'));
+    check('collapsing Logs hides its body and keeps the log container in the page', secState('logs') === true && !!d.getElementById('log-count'));
+    click(w, d.querySelector('section[data-collapse="logs"] > .section-head'));
+    check('opening Logs again shows it', secState('logs') === false);
     const qu = d.querySelectorAll('#quick-usage .quick-usage-item');
     check('Most used: only the first line is visible, the rest sit in a folded block with a "Show N more" button', qu.length < 2 || (d.querySelector('.qu-rest') && d.querySelector('.qu-rest').hidden && /^Show \d+ more$/.test(d.querySelector('.qu-more').textContent)), String(qu.length));
     if (d.querySelector('.qu-more')) { click(w, d.querySelector('.qu-more')); check('Most used: "Show N more" unfolds the rest and the button turns into "Show fewer"', d.querySelector('.qu-rest').hidden === false && d.querySelector('.qu-more').textContent === 'Show fewer'); }

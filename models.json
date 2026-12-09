@@ -305,14 +305,6 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "deepseek-v3.1-stable-free-lr": {
-    "model": "deepseek-v3.1-stable:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "deepseek-v3.1-free-lr": {
     "model": "deepseek-v3.1:free",
     "provider": "literouter",
@@ -337,32 +329,8 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "deepseek-v4-flash-uncensored-free-lr": {
-    "model": "deepseek-v4-flash-uncensored:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "deepseek-v4-pro-cheap-free-lr": {
-    "model": "deepseek-v4-pro-cheap:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "deepseek-v4-flash-free-lr": {
     "model": "deepseek-v4-flash:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "deepseek-v4-pro-stable-free-lr": {
-    "model": "deepseek-v4-pro-stable:free",
     "provider": "literouter",
     "reasoningSchema": null,
     "reasoning": {},
@@ -375,14 +343,6 @@
     "reasoningSchema": null,
     "reasoning": {},
     "notes": "Free tier: no daily cap listed; 5,000-token context (longer requests are summarized by Literouter).",
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "deepseek-v4-flash-0731-uncensored-free-lr": {
-    "model": "deepseek-v4-flash-0731-uncensored:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
     "status": "active",
     "limitType": "rate-limited"
   },
@@ -430,32 +390,8 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "qwen3-coder-next-free-lr": {
-    "model": "qwen3-coder-next:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "qwen3-30b-a3b-free-lr": {
-    "model": "qwen3-30b-a3b:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "qwen3-coder-30b-a3b-instruct-free-lr": {
     "model": "qwen3-coder-30b-a3b-instruct:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "glm-5.2-cheap-free-lr": {
-    "model": "glm-5.2-cheap:free",
     "provider": "literouter",
     "reasoningSchema": null,
     "reasoning": {},
@@ -495,14 +431,6 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "gpt-oss-120b-free-lr": {
-    "model": "gpt-oss-120b:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "kimi-k2.6-cheap-free-lr": {
     "model": "kimi-k2.6-cheap:free",
     "provider": "literouter",
@@ -511,24 +439,8 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "kimi-k3-uncensored-free-lr": {
-    "model": "kimi-k3-uncensored:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "llama-3.3-70b-instruct-free-lr": {
     "model": "llama-3.3-70b-instruct:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "mythomax-l2-13b-free-lr": {
-    "model": "mythomax-l2-13b:free",
     "provider": "literouter",
     "reasoningSchema": null,
     "reasoning": {},
@@ -561,14 +473,6 @@
   },
   "ministral-3b-2512-free-lr": {
     "model": "ministral-3b-2512:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "minimax-m2.7-free-lr": {
-    "model": "minimax-m2.7:free",
     "provider": "literouter",
     "reasoningSchema": null,
     "reasoning": {},
@@ -1345,88 +1249,8 @@
     "status": "active",
     "limitType": "rate-limited"
   },
-  "glm-5.1-cheap-free-lr": {
-    "model": "glm-5.1-cheap:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "glm-5.4-cheap-free-lr": {
-    "model": "glm-5.4-cheap:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
   "qwen3.8-27b-free-lr": {
     "model": "qwen3.8-27b:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "qwen3.8-flash-cheap-free-lr": {
-    "model": "qwen3.8-flash-cheap:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "qwen3.8-flash-free-lr": {
-    "model": "qwen3.8-flash:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "kimi-2.7-free-lr": {
-    "model": "kimi-2.7:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "llama-3.3-70b-instruct-turbo-free-lr": {
-    "model": "llama-3.3-70b-instruct-turbo:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "minimax-3.1-flash-free-lr": {
-    "model": "minimax-3.1-flash:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "glm-5.3-cheap-free-lr": {
-    "model": "glm-5.3-cheap:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "qwen-3.8-27b-free-lr": {
-    "model": "qwen-3.8-27b:free",
-    "provider": "literouter",
-    "reasoningSchema": null,
-    "reasoning": {},
-    "status": "active",
-    "limitType": "rate-limited"
-  },
-  "deepseek-v4.1-flash-req-free-lr": {
-    "model": "deepseek-v4.1-flash-req:free",
     "provider": "literouter",
     "reasoningSchema": null,
     "reasoning": {},
