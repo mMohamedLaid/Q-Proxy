@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-10T23:22:42.138Z",
+  "savedAt": "2026-12-10T23:28:14.887Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -166,36 +166,6 @@
   "googleLastResetDay": "2026-11-27",
   "googleLimitMismatches": [],
   "hopWarnings": {
-    "literouter|kimi-2.7:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-27T18:47:53.529Z"
-    },
-    "literouter|llama-3.3-70b-instruct-turbo:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-27T18:47:53.529Z"
-    },
-    "literouter|minimax-3.1-flash:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-27T18:47:53.529Z"
-    },
-    "literouter|qwen-3.8-27b:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-27T18:47:53.529Z"
-    },
-    "literouter|deepseek-v4.1-flash-req:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-27T18:47:53.529Z"
-    },
     "nvidia|nvidia/llama-3.2-nv-embedqa-1b-v1": {
       "kind": "gone",
       "detail": "the provider answered: 404 page not found",
@@ -280,42 +250,6 @@
       "source": "request",
       "since": "2026-11-27T19:39:33.672Z"
     },
-    "literouter|deepseek-v4-flash-uncensored:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-v4-flash-uncensored:free\" is no longer listed, but \"deepseek-v4-flash-uncensored\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-11-27T22:47:31.724Z"
-    },
-    "literouter|deepseek-v4-flash-0731-uncensored:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-v4-flash-0731-uncensored:free\" is no longer listed, but \"deepseek-v4-flash-0731-uncensored\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-11-27T22:47:31.725Z"
-    },
-    "literouter|gpt-oss-120b:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-28T04:07:25.620Z"
-    },
-    "literouter|kimi-k3-uncensored:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-11-28T04:07:25.620Z"
-    },
-    "literouter|deepseek-v3.1-stable:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-v3.1-stable:free\" is no longer listed, but \"deepseek-v3.1-stable\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-08T07:03:28.697Z"
-    },
-    "literouter|deepseek-v4-pro-stable:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-v4-pro-stable:free\" is no longer listed, but \"deepseek-v4-pro-stable\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-01T09:44:48.268Z"
-    },
     "crowllm|hy4-flash:free": {
       "kind": "gone",
       "detail": "no longer in crowllm's live model list",
@@ -327,18 +261,6 @@
       "detail": "no longer in openrouter's live model list",
       "source": "catalog",
       "since": "2026-12-03T03:44:47.170Z"
-    },
-    "literouter|qwen3-30b-a3b:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-12-03T09:44:49.674Z"
-    },
-    "literouter|qwen3.8-flash-cheap:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-12-06T15:44:48.375Z"
     },
     "crowllm|caw/glm-5.3-flash-thinking:free": {
       "kind": "gone",
@@ -352,46 +274,22 @@
       "source": "catalog",
       "since": "2026-12-07T05:27:35.141Z"
     },
-    "literouter|mythomax-l2-13b:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-12-07T05:27:36.249Z"
-    },
-    "literouter|glm-5.4-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"glm-5.4-cheap:free\" is no longer listed, but \"glm-5.4-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-09T14:37:22.331Z"
-    },
     "openrouter|particle-ai/particle-1:free": {
       "kind": "turned-paid",
       "detail": "\"particle-ai/particle-1:free\" is no longer listed, but \"particle-ai/particle-1\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-10T06:53:15.192Z"
-    },
-    "literouter|qwen3.8-flash:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.8-flash:free\" is no longer listed, but \"qwen3.8-flash\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-10T06:53:16.092Z"
-    },
-    "literouter|glm-5.3-cheap:free": {
-      "kind": "gone",
-      "detail": "no longer in literouter's live model list",
-      "source": "catalog",
-      "since": "2026-12-10T23:22:32.034Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-10T23:22:29.513Z",
-    "zai": "2026-12-10T23:22:30.141Z",
-    "google": "2026-12-10T23:22:30.299Z",
-    "openrouter": "2026-12-10T23:22:30.937Z",
-    "literouter": "2026-12-10T23:22:32.034Z",
-    "amd": "2026-12-10T23:22:33.004Z",
-    "groq": "2026-12-10T23:22:32.208Z",
-    "crowllm": "2026-12-10T23:22:33.098Z"
+    "nvidia": "2026-12-10T23:28:02.190Z",
+    "zai": "2026-12-10T23:28:02.365Z",
+    "google": "2026-12-10T23:28:02.515Z",
+    "openrouter": "2026-12-10T23:28:02.978Z",
+    "literouter": "2026-12-10T23:28:03.877Z",
+    "amd": "2026-12-10T23:28:04.856Z",
+    "groq": "2026-12-10T23:28:04.132Z",
+    "crowllm": "2026-12-10T23:28:04.914Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
