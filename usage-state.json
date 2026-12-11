@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-11T20:00:28.235Z",
+  "savedAt": "2026-12-11T23:32:57.501Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -279,17 +279,23 @@
       "detail": "\"particle-ai/particle-1:free\" is no longer listed, but \"particle-ai/particle-1\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-10T06:53:15.192Z"
+    },
+    "literouter|qwen3.8-27b:free": {
+      "kind": "turned-paid",
+      "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-11T23:32:46.891Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-11T20:00:15.612Z",
-    "zai": "2026-12-11T20:00:15.948Z",
-    "google": "2026-12-11T20:00:16.113Z",
-    "openrouter": "2026-12-11T20:00:16.637Z",
-    "literouter": "2026-12-11T20:00:17.634Z",
-    "amd": "2026-12-11T20:00:18.612Z",
-    "groq": "2026-12-11T20:00:17.909Z",
-    "crowllm": "2026-12-11T20:00:18.703Z"
+    "nvidia": "2026-12-11T23:32:44.927Z",
+    "zai": "2026-12-11T23:32:45.266Z",
+    "google": "2026-12-11T23:32:45.411Z",
+    "openrouter": "2026-12-11T23:32:46.092Z",
+    "literouter": "2026-12-11T23:32:46.891Z",
+    "amd": "2026-12-11T23:32:47.971Z",
+    "groq": "2026-12-11T23:32:47.158Z",
+    "crowllm": "2026-12-11T23:32:48.043Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
