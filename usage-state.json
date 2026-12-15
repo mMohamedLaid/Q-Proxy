@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-14T12:45:13.518Z",
+  "savedAt": "2026-12-15T00:13:42.860Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -280,28 +280,28 @@
       "source": "catalog",
       "since": "2026-12-10T06:53:15.192Z"
     },
-    "literouter|qwen3.6-27b:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-12T23:57:12.827Z"
-    },
     "literouter|qwen3.8-27b:free": {
       "kind": "turned-paid",
       "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-13T17:12:17.915Z"
+    },
+    "literouter|deepseek-flash:free": {
+      "kind": "turned-paid",
+      "detail": "\"deepseek-flash:free\" is no longer listed, but \"deepseek-flash\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-15T00:13:32.149Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-14T12:45:01.313Z",
-    "zai": "2026-12-14T12:45:02.072Z",
-    "google": "2026-12-14T12:45:02.230Z",
-    "openrouter": "2026-12-14T12:45:03.513Z",
-    "literouter": "2026-12-14T12:45:04.321Z",
-    "amd": "2026-12-14T12:45:05.498Z",
-    "groq": "2026-12-14T12:45:04.604Z",
-    "crowllm": "2026-12-14T12:45:05.629Z"
+    "nvidia": "2026-12-15T00:13:30.341Z",
+    "zai": "2026-12-15T00:13:30.657Z",
+    "google": "2026-12-15T00:13:30.831Z",
+    "openrouter": "2026-12-15T00:13:31.449Z",
+    "literouter": "2026-12-15T00:13:32.149Z",
+    "amd": "2026-12-15T00:13:33.225Z",
+    "groq": "2026-12-15T00:13:32.335Z",
+    "crowllm": "2026-12-15T00:13:33.307Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
