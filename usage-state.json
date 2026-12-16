@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-15T06:27:24.174Z",
+  "savedAt": "2026-12-16T07:14:48.998Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -286,28 +286,28 @@
       "source": "catalog",
       "since": "2026-12-15T00:13:32.149Z"
     },
-    "literouter|qwen3.6-27b:free": {
-      "kind": "turned-paid",
-      "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-15T05:52:13.354Z"
-    },
     "literouter|qwen3.8-27b:free": {
       "kind": "turned-paid",
       "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-15T05:52:13.354Z"
+    },
+    "nvidia|mistralai/mistral-large-4-1t-a52b": {
+      "kind": "gone",
+      "detail": "no longer in nvidia's live model list",
+      "source": "catalog",
+      "since": "2026-12-16T07:14:36.409Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-15T05:52:11.538Z",
-    "zai": "2026-12-15T05:52:11.884Z",
-    "google": "2026-12-15T05:52:12.029Z",
-    "openrouter": "2026-12-15T05:52:12.650Z",
-    "literouter": "2026-12-15T05:52:13.354Z",
-    "amd": "2026-12-15T05:52:14.549Z",
-    "groq": "2026-12-15T05:52:13.618Z",
-    "crowllm": "2026-12-15T05:52:14.624Z"
+    "nvidia": "2026-12-16T07:14:36.409Z",
+    "zai": "2026-12-16T07:14:36.769Z",
+    "google": "2026-12-16T07:14:37.118Z",
+    "openrouter": "2026-12-16T07:14:37.789Z",
+    "literouter": "2026-12-16T07:14:38.687Z",
+    "amd": "2026-12-16T07:14:39.737Z",
+    "groq": "2026-12-16T07:14:38.961Z",
+    "crowllm": "2026-12-16T07:14:39.830Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
