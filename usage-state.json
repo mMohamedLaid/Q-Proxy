@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-16T11:07:52.594Z",
+  "savedAt": "2026-12-16T23:45:52.266Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -291,17 +291,23 @@
       "detail": "no longer in nvidia's live model list",
       "source": "catalog",
       "since": "2026-12-16T07:14:36.409Z"
+    },
+    "literouter|llama-3.3-70b-instruct:free": {
+      "kind": "turned-paid",
+      "detail": "\"llama-3.3-70b-instruct:free\" is no longer listed, but \"llama-3.3-70b-instruct\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-16T23:45:41.656Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-16T11:07:40.347Z",
-    "zai": "2026-12-16T11:07:40.923Z",
-    "google": "2026-12-16T11:07:41.089Z",
-    "openrouter": "2026-12-16T11:07:41.981Z",
-    "literouter": "2026-12-16T11:07:42.786Z",
-    "amd": "2026-12-16T11:07:43.888Z",
-    "groq": "2026-12-16T11:07:43.056Z",
-    "crowllm": "2026-12-16T11:07:43.988Z"
+    "nvidia": "2026-12-16T23:45:39.661Z",
+    "zai": "2026-12-16T23:45:39.999Z",
+    "google": "2026-12-16T23:45:40.137Z",
+    "openrouter": "2026-12-16T23:45:40.859Z",
+    "literouter": "2026-12-16T23:45:41.656Z",
+    "amd": "2026-12-16T23:45:42.979Z",
+    "groq": "2026-12-16T23:45:42.119Z",
+    "crowllm": "2026-12-16T23:45:43.058Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
