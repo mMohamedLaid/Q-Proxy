@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-17T07:35:43.118Z",
+  "savedAt": "2026-12-17T18:42:33.579Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -280,12 +280,6 @@
       "source": "catalog",
       "since": "2026-12-10T06:53:15.192Z"
     },
-    "literouter|deepseek-flash:free": {
-      "kind": "turned-paid",
-      "detail": "\"deepseek-flash:free\" is no longer listed, but \"deepseek-flash\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-15T00:13:32.149Z"
-    },
     "nvidia|mistralai/mistral-large-4-1t-a52b": {
       "kind": "gone",
       "detail": "no longer in nvidia's live model list",
@@ -297,17 +291,23 @@
       "detail": "\"llama-3.3-70b-instruct:free\" is no longer listed, but \"llama-3.3-70b-instruct\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-16T23:45:41.656Z"
+    },
+    "literouter|deepseek-v3.2:free": {
+      "kind": "turned-paid",
+      "detail": "\"deepseek-v3.2:free\" is no longer listed, but \"deepseek-v3.2\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-17T18:42:23.162Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-17T06:55:30.432Z",
-    "zai": "2026-12-17T06:55:30.777Z",
-    "google": "2026-12-17T06:55:30.921Z",
-    "openrouter": "2026-12-17T06:55:31.698Z",
-    "literouter": "2026-12-17T06:55:32.689Z",
-    "amd": "2026-12-17T06:55:33.659Z",
-    "groq": "2026-12-17T06:55:32.881Z",
-    "crowllm": "2026-12-17T06:55:33.714Z"
+    "nvidia": "2026-12-17T18:42:21.046Z",
+    "zai": "2026-12-17T18:42:21.245Z",
+    "google": "2026-12-17T18:42:21.564Z",
+    "openrouter": "2026-12-17T18:42:22.364Z",
+    "literouter": "2026-12-17T18:42:23.162Z",
+    "amd": "2026-12-17T18:42:24.220Z",
+    "groq": "2026-12-17T18:42:23.433Z",
+    "crowllm": "2026-12-17T18:42:24.302Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
