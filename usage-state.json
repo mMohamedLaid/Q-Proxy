@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-17T20:24:36.376Z",
+  "savedAt": "2026-12-17T21:06:13.398Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -297,17 +297,41 @@
       "detail": "\"qwen3.8-27b:free\" is no longer listed, but \"qwen3.8-27b\" is — it now costs credits",
       "source": "catalog",
       "since": "2026-12-17T20:05:57.223Z"
+    },
+    "literouter|glm-5.3-flash-cheap:free": {
+      "kind": "turned-paid",
+      "detail": "\"glm-5.3-flash-cheap:free\" is no longer listed, but \"glm-5.3-flash-cheap\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-17T21:06:02.994Z"
+    },
+    "literouter|glm-5.3-flash:free": {
+      "kind": "turned-paid",
+      "detail": "\"glm-5.3-flash:free\" is no longer listed, but \"glm-5.3-flash\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-17T21:06:02.994Z"
+    },
+    "literouter|kimi-k2.7-code-cheap:free": {
+      "kind": "turned-paid",
+      "detail": "\"kimi-k2.7-code-cheap:free\" is no longer listed, but \"kimi-k2.7-code-cheap\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-17T21:06:02.994Z"
+    },
+    "literouter|kimi-k2.6-cheap:free": {
+      "kind": "turned-paid",
+      "detail": "\"kimi-k2.6-cheap:free\" is no longer listed, but \"kimi-k2.6-cheap\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-17T21:06:02.994Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-17T20:21:20.379Z",
-    "zai": "2026-12-17T20:05:54.569Z",
-    "google": "2026-12-17T20:05:54.983Z",
-    "openrouter": "2026-12-17T20:05:56.324Z",
-    "literouter": "2026-12-17T20:05:57.223Z",
-    "amd": "2026-12-17T20:05:58.312Z",
-    "groq": "2026-12-17T20:05:57.504Z",
-    "crowllm": "2026-12-17T20:05:58.371Z"
+    "nvidia": "2026-12-17T21:06:00.859Z",
+    "zai": "2026-12-17T21:06:01.120Z",
+    "google": "2026-12-17T21:06:01.323Z",
+    "openrouter": "2026-12-17T21:06:02.096Z",
+    "literouter": "2026-12-17T21:06:02.994Z",
+    "amd": "2026-12-17T21:06:04.064Z",
+    "groq": "2026-12-17T21:06:03.283Z",
+    "crowllm": "2026-12-17T21:06:04.129Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
