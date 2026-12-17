@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-17T20:06:06.242Z",
+  "savedAt": "2026-12-17T20:19:36.352Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -1505,9 +1505,9 @@
       "errors": 2,
       "lastUsed": "2026-11-27T19:29:26.760Z",
       "lastStatus": 404,
-      "skips": 2,
-      "lastSkipReason": "NOT_FOUND",
-      "lastSkipAt": "2026-11-27T19:29:26.760Z"
+      "skips": 5,
+      "lastSkipReason": "status:deprecated",
+      "lastSkipAt": "2026-12-17T20:19:15.503Z"
     },
     "literouter|kimi-k3-uncensored:free": {
       "provider": "literouter",
