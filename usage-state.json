@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-17T20:19:36.352Z",
+  "savedAt": "2026-12-17T20:24:36.376Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -300,7 +300,7 @@
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-17T20:05:54.239Z",
+    "nvidia": "2026-12-17T20:21:20.379Z",
     "zai": "2026-12-17T20:05:54.569Z",
     "google": "2026-12-17T20:05:54.983Z",
     "openrouter": "2026-12-17T20:05:56.324Z",
@@ -328,9 +328,9 @@
       "errors": 27,
       "lastUsed": "2026-11-27T19:07:24.553Z",
       "lastStatus": 410,
-      "skips": 7,
-      "lastSkipReason": "NOT_FOUND",
-      "lastSkipAt": "2026-11-27T19:07:24.553Z"
+      "skips": 13,
+      "lastSkipReason": "status:deprecated",
+      "lastSkipAt": "2026-12-17T20:20:54.018Z"
     },
     "amd|MiMo-V2.6-Flash": {
       "provider": "amd",
@@ -390,9 +390,9 @@
     "nvidia|z-ai/glm-5.3-flash": {
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
-      "count": 934,
+      "count": 936,
       "errors": 488,
-      "lastUsed": "2026-12-17T07:35:40.554Z",
+      "lastUsed": "2026-12-17T20:24:09.802Z",
       "lastStatus": "ok",
       "skips": 70,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
