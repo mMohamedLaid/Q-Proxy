@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-21T10:33:49.606Z",
+  "savedAt": "2026-12-21T22:03:35.585Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -300,14 +300,14 @@
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-21T10:30:07.083Z",
-    "zai": "2026-12-21T10:30:07.663Z",
-    "google": "2026-12-21T10:30:07.878Z",
-    "openrouter": "2026-12-21T10:30:08.382Z",
-    "literouter": "2026-12-21T10:30:09.585Z",
-    "amd": "2026-12-21T10:30:10.671Z",
-    "groq": "2026-12-21T10:30:09.858Z",
-    "crowllm": "2026-12-21T10:30:10.752Z"
+    "nvidia": "2026-12-21T21:58:53.141Z",
+    "zai": "2026-12-21T21:58:53.551Z",
+    "google": "2026-12-21T21:58:53.709Z",
+    "openrouter": "2026-12-21T21:58:54.859Z",
+    "literouter": "2026-12-21T21:58:55.757Z",
+    "amd": "2026-12-21T21:58:56.683Z",
+    "groq": "2026-12-21T21:58:56.017Z",
+    "crowllm": "2026-12-21T21:58:56.764Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
@@ -391,9 +391,9 @@
       "provider": "nvidia",
       "model": "z-ai/glm-5.3-flash",
       "count": 982,
-      "errors": 502,
-      "lastUsed": "2026-12-21T10:33:43.320Z",
-      "lastStatus": "ok",
+      "errors": 503,
+      "lastUsed": "2026-12-21T22:03:13.308Z",
+      "lastStatus": 504,
       "skips": 70,
       "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 504",
       "lastSkipAt": "2026-12-03T14:16:15.239Z"
