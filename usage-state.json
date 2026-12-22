@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-22T14:46:59.343Z",
+  "savedAt": "2026-12-22T15:39:58.281Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -291,17 +291,23 @@
       "detail": "no longer in literouter's live model list",
       "source": "catalog",
       "since": "2026-12-18T09:26:54.375Z"
+    },
+    "literouter|qwen3.6-27b:free": {
+      "kind": "turned-paid",
+      "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
+      "source": "catalog",
+      "since": "2026-12-22T15:39:48.471Z"
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-22T14:46:47.020Z",
-    "zai": "2026-12-22T14:46:47.384Z",
-    "google": "2026-12-22T14:46:47.594Z",
-    "openrouter": "2026-12-22T14:46:48.344Z",
-    "literouter": "2026-12-22T14:46:49.439Z",
-    "amd": "2026-12-22T14:46:50.265Z",
-    "groq": "2026-12-22T14:46:49.617Z",
-    "crowllm": "2026-12-22T14:46:50.339Z"
+    "nvidia": "2026-12-22T15:39:46.037Z",
+    "zai": "2026-12-22T15:39:46.365Z",
+    "google": "2026-12-22T15:39:46.527Z",
+    "openrouter": "2026-12-22T15:39:47.574Z",
+    "literouter": "2026-12-22T15:39:48.471Z",
+    "amd": "2026-12-22T15:39:49.338Z",
+    "groq": "2026-12-22T15:39:48.649Z",
+    "crowllm": "2026-12-22T15:39:49.439Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
