@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-24T06:41:32.740Z",
+  "savedAt": "2026-12-24T06:48:50.439Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -292,18 +292,6 @@
       "source": "catalog",
       "since": "2026-12-18T09:26:54.375Z"
     },
-    "literouter|kimi-k2.7-code-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"kimi-k2.7-code-cheap:free\" is no longer listed, but \"kimi-k2.7-code-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-23T07:17:01.760Z"
-    },
-    "literouter|kimi-k2.6-cheap:free": {
-      "kind": "turned-paid",
-      "detail": "\"kimi-k2.6-cheap:free\" is no longer listed, but \"kimi-k2.6-cheap\" is — it now costs credits",
-      "source": "catalog",
-      "since": "2026-12-23T07:17:01.760Z"
-    },
     "literouter|qwen3.6-27b:free": {
       "kind": "turned-paid",
       "detail": "\"qwen3.6-27b:free\" is no longer listed, but \"qwen3.6-27b\" is — it now costs credits",
@@ -312,14 +300,14 @@
     }
   },
   "catalogCheckedAt": {
-    "nvidia": "2026-12-24T06:31:20.038Z",
-    "zai": "2026-12-24T06:31:20.235Z",
-    "google": "2026-12-24T06:31:20.612Z",
-    "openrouter": "2026-12-24T06:31:21.388Z",
-    "literouter": "2026-12-24T06:31:22.476Z",
-    "amd": "2026-12-24T06:31:23.534Z",
-    "groq": "2026-12-24T06:31:22.652Z",
-    "crowllm": "2026-12-24T06:31:23.617Z"
+    "nvidia": "2026-12-24T06:48:38.051Z",
+    "zai": "2026-12-24T06:48:38.561Z",
+    "google": "2026-12-24T06:48:38.709Z",
+    "openrouter": "2026-12-24T06:48:39.439Z",
+    "literouter": "2026-12-24T06:48:40.335Z",
+    "amd": "2026-12-24T06:48:41.565Z",
+    "groq": "2026-12-24T06:48:40.612Z",
+    "crowllm": "2026-12-24T06:48:41.671Z"
   },
   "providerUsage": {
     "nvidia|z-ai/glm-5.3": {
