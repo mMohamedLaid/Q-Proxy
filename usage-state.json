@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-24T12:42:27.693Z",
+  "savedAt": "2026-12-24T12:52:27.727Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -43,28 +43,16 @@
   ],
   "openrouterKeyIndex": 1,
   "googleModelCursor": {
-    "gemma-4-31b-it": 0,
-    "gemma-4-26b-a4b-it": 0,
-    "gemini-3.1-flash-lite-preview": 0,
-    "gemini-3-flash-preview": 0,
-    "gemini-2.5-flash": 0,
-    "models/gemini-3.8-flash": 0,
-    "models/gemini-3.7-flash": 0,
-    "models/gemini-3.6-flash": 0,
-    "gemini-3.1-flash-lite": 0,
-    "gemini-2.5-flash-lite": 0,
-    "gemini-3.5-flash": 0,
-    "gemini-4-hydrogen": 0,
-    "gemini-3.5-flash-lite": 0
+    "models/gemini-3.8-flash": 0
   },
   "googleUsageWindows": {
     "models/gemini-3.8-flash|0": {
-      "rpmWindowMinute": 29930113,
+      "rpmWindowMinute": 29968612,
       "rpmCount": 1,
-      "tpmWindowMinute": 29930113,
-      "tpmTokens": 70,
-      "rpdDay": "2026-11-27",
-      "rpdCount": 2
+      "tpmWindowMinute": 29968612,
+      "tpmTokens": 10332,
+      "rpdDay": "2026-12-24",
+      "rpdCount": 1
     },
     "gemma-4-31b-it|0": {
       "rpmWindowMinute": 29930145,
@@ -163,7 +151,7 @@
       "rpdCount": 2
     }
   },
-  "googleLastResetDay": "2026-11-27",
+  "googleLastResetDay": "2026-12-24",
   "googleLimitMismatches": [],
   "hopWarnings": {
     "nvidia|nvidia/llama-3.2-nv-embedqa-1b-v1": {
@@ -364,12 +352,12 @@
       "provider": "google",
       "model": "models/gemini-3.8-flash",
       "count": 9,
-      "errors": 28,
-      "lastUsed": "2026-11-27T19:15:02.033Z",
-      "lastStatus": "ok",
-      "skips": 47,
-      "lastSkipReason": "GATEWAY_TIMEOUT · HTTP 524",
-      "lastSkipAt": "2026-11-27T19:13:15.515Z"
+      "errors": 30,
+      "lastUsed": "2026-12-24T12:52:21.181Z",
+      "lastStatus": 503,
+      "skips": 49,
+      "lastSkipReason": "UPSTREAM_DEGRADED · HTTP 503",
+      "lastSkipAt": "2026-12-24T12:52:21.183Z"
     },
     "literouter|glm-5.2:free": {
       "provider": "literouter",
