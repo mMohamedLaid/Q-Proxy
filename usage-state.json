@@ -1,5 +1,5 @@
 {
-  "savedAt": "2026-12-24T12:52:27.727Z",
+  "savedAt": "2026-12-24T12:57:27.745Z",
   "literouterKeyState": {
     "0|glm-5.2:free": {
       "count": 1,
@@ -351,10 +351,10 @@
     "google|models/gemini-3.8-flash": {
       "provider": "google",
       "model": "models/gemini-3.8-flash",
-      "count": 9,
+      "count": 10,
       "errors": 30,
-      "lastUsed": "2026-12-24T12:52:21.181Z",
-      "lastStatus": 503,
+      "lastUsed": "2026-12-24T12:54:19.559Z",
+      "lastStatus": "ok",
       "skips": 49,
       "lastSkipReason": "UPSTREAM_DEGRADED · HTTP 503",
       "lastSkipAt": "2026-12-24T12:52:21.183Z"
@@ -494,13 +494,13 @@
     "zai|glm-4.7-flash": {
       "provider": "zai",
       "model": "glm-4.7-flash",
-      "count": 12,
-      "errors": 12,
-      "lastUsed": "2026-12-20T12:24:40.659Z",
-      "lastStatus": "ok",
-      "skips": 10,
+      "count": 13,
+      "errors": 14,
+      "lastUsed": "2026-12-24T12:57:00.599Z",
+      "lastStatus": 429,
+      "skips": 12,
       "lastSkipReason": "RATE_LIMIT · HTTP 429",
-      "lastSkipAt": "2026-12-20T12:24:36.969Z"
+      "lastSkipAt": "2026-12-24T12:57:00.599Z"
     },
     "amd|d3": {
       "provider": "amd",
