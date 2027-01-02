@@ -1692,6 +1692,20 @@ async function main() {
       await (await fetch(BASE + '/admin/api/models/zz-pool-test', { method: 'DELETE', headers: admin2 })).text();
       await (await fetch(BASE + '/admin/api/models/zz-pool-txt-g', { method: 'DELETE', headers: admin2 })).text();
       await (await fetch(BASE + '/admin/api/models/zz-pool-vis-z', { method: 'DELETE', headers: admin2 })).text();
+
+      // Huge-RPD / TPM-bound paceable hops (e.g. Google Gemma 14,400 RPD / 16K TPM) must NOT appear in expiringStandalone
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({
+          id: 'zz-gemma-paceable',
+          entry: { provider: 'google', model: 'gemma-4-test-it', status: 'active', poolType: 'renewable', rpm: 30, tpm: 16000, rpd: 14400 }
+        })
+      })).text();
+      const prG = await (await fetch(BASE + '/admin/api/pool', { headers: admin2 })).json();
+      check('reset-bump: huge-RPD paceable Google Gemma hop is excluded from expiringStandalone',
+        Array.isArray(prG.expiringStandalone) && !prG.expiringStandalone.some(x => x.id === 'zz-gemma-paceable'),
+        JSON.stringify(prG.expiringStandalone));
+      await (await fetch(BASE + '/admin/api/models/zz-gemma-paceable', { method: 'DELETE', headers: admin2 })).text();
     }
 
     // ── Custom OpenAI-compatible providers (providers.json) & fail-closed routing ──

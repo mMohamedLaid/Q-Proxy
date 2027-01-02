@@ -2678,6 +2678,17 @@ function awakeMinutesLeft(now, reset, cfg) {
   return Math.max(0, (endMs - startMs - sleepMs) / 60000);
 }
 
+function isResetBumpEligible(hop, q) {
+  if (!hop || !q || q.remaining <= 0 || q.cap <= 0) return false;
+  // Daily cap is effectively unlimited (e.g. Google Gemma 14,400 RPD >= bigRpd 10,000)
+  // or the hop is paceable/disposable (TPM/RPM-bound, not daily-quota-scarce).
+  const perKeyCap = Number(hop.rpd) > 0 ? Number(hop.rpd) : (Number(hop.dailyCap) > 0 ? Number(hop.dailyCap) : q.cap);
+  if (perKeyCap >= bigRpd()) return false;
+  const cls = classifyHop(hop);
+  if (cls.tier === 'paceable' || cls.tier === 'disposable') return false;
+  return true;
+}
+
 function computeResetBumpOrder(providers, estTokens = 0, hasTools = false) {
   const identity = providers.map((_, i) => i);
   if (!Array.isArray(providers) || providers.length <= 1) return { order: identity, bumped: {} };
@@ -2704,7 +2715,7 @@ function computeResetBumpOrder(providers, estTokens = 0, hasTools = false) {
     }
     const eff = effectiveResetAtForProvider(hop.provider, now, cfg);
     const q = eff ? hopDailyQuotaStats(hop) : null;
-    if (!eff || !q || q.remaining <= 0 || q.cap <= 0) { normal.push({ hop, idx }); return; }
+    if (!eff || !isResetBumpEligible(hop, q)) { normal.push({ hop, idx }); return; }
     const minLeft = awakeMinutesLeft(now, eff, cfg);
     const remFrac = q.remaining / q.cap;
     const drainMin = (q.rpm && q.rpm > 0) ? (q.remaining / q.rpm) * drainMult : null;
@@ -2963,7 +2974,7 @@ function computeExpiringStandalone() {
     seen.add(k);
     const eff = effectiveResetAtForProvider(e.provider, now, rbCfg);
     const q = eff ? hopDailyQuotaStats(e) : null;
-    if (!eff || !q || q.remaining <= 0 || q.cap <= 0) continue;
+    if (!eff || !isResetBumpEligible(e, q)) continue;
     const minLeft = awakeMinutesLeft(now, eff, rbCfg);
     const remFrac = q.remaining / q.cap;
     const drainMin = (q.rpm && q.rpm > 0) ? (q.remaining / q.rpm) * drainMult : null;
