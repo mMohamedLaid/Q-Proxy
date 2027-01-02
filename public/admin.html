@@ -3294,7 +3294,7 @@
       const isOpen = openPoolsSet.has(pid);
       return `<details class="sync-tier pool-accordion" data-pool-acc="${escapeHtml(pid)}" style="margin-bottom:8px;"${isOpen ? ' open' : ''}>
         <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px;list-style:none;">
-          <span style="font-weight:600;font-family:var(--font-mono);">▸ ⚡ ${escapeHtml(pid)}</span>
+          <span style="font-weight:600;font-family:var(--font-mono);">${isOpen ? '▾' : '▸'} ⚡ ${escapeHtml(pid)}</span>
           <span class="badge active">${escapeHtml(modTxt)}</span>
           <span class="badge">${readyCnt}/${rows.length} ready</span>
           <span style="margin-left:auto;display:flex;gap:6px;">
@@ -3304,6 +3304,7 @@
         </summary>
         <div style="padding:6px 0 8px 0;">
           ${meta.notes ? `<div style="font-size:11.5px;color:var(--text-faint);margin-bottom:6px;">${escapeHtml(meta.notes)}</div>` : ''}
+          <div class="pool-inline-editor" data-pool-editor="${escapeHtml(pid)}" hidden style="margin-bottom:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);"></div>
           <div style="overflow-x:auto;"><table class="usage-table" style="width:100%;"><thead><tr><th>Live</th><th>Hop</th><th>State</th><th>Score</th><th>In-flight</th><th>TPM room</th><th>Spare</th><th>Margin</th><th>EWMA</th><th>Hands off</th></tr></thead><tbody>${trs}</tbody></table></div>
         </div>
       </details>`;
@@ -3312,11 +3313,15 @@
     $$('[data-pool-acc]', body).forEach(det => det.addEventListener('toggle', () => {
       const id = det.getAttribute('data-pool-acc');
       if (det.open) openPoolsSet.add(id); else openPoolsSet.delete(id);
+      const titleSpan = det.querySelector('summary > span');
+      if (titleSpan) titleSpan.textContent = `${det.open ? '▾' : '▸'} ⚡ ${id}`;
     }));
     $$('.pool-edit-btn', body).forEach(btn => btn.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const pid = btn.getAttribute('data-pool-edit');
+      const det = btn.closest('[data-pool-acc]');
       openPoolsSet.add(pid);
+      if (det && !det.open) det.open = true;
       openPoolEditor(pid);
     }));
     $$('.pool-del-btn', body).forEach(btn => btn.addEventListener('click', async (e) => {
@@ -3385,9 +3390,14 @@
     probePollTimer = setInterval(() => { loadProbes(); }, 2500);
   }
   function openPoolEditor(poolId) {
-    const box = $('#pool-editor');
-    if (!box) return;
     const isNew = !poolId;
+    const topBox = $('#pool-editor');
+    $$('.pool-inline-editor').forEach(el => { el.hidden = true; el.innerHTML = ''; });
+    if (topBox) { topBox.hidden = true; topBox.innerHTML = ''; }
+    const box = isNew
+      ? topBox
+      : (Array.from($$('.pool-inline-editor')).find(el => el.getAttribute('data-pool-editor') === poolId) || topBox);
+    if (!box) return;
     const existing = !isNew ? (currentModels[poolId] || null) : null;
     const hops = existing ? flattenHops(existing).map(h => ({ ...h })) : [];
     const reqMods = new Set(existing && Array.isArray(existing.poolModalities) ? existing.poolModalities : []);
