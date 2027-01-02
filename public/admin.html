@@ -811,7 +811,19 @@
   }
   #add-form-toggle:hover { border-color: var(--accent); color: var(--accent); }
   #add-model-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
+  .form-grid-basic { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
+  .hop-adv { margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,.018); }
+  .hop-adv > summary { cursor: pointer; padding: 7px 10px; font-size: 11.5px; color: var(--text-dim); list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .hop-adv > summary::-webkit-details-marker { display: none; }
+  .hop-adv > summary:hover { color: var(--text); }
+  .hop-adv-body { padding: 10px 10px 4px; border-top: 1px solid var(--border); }
+  .hop-adv-chip { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); background: rgba(79,209,197,.08); border: 1px solid rgba(79,209,197,.22); border-radius: 999px; padding: 1px 7px; }
+  .hop-block.hop-collapsed { padding: 9px 12px; }
+  .hop-block.hop-collapsed .hop-block-label { margin-bottom: 0; }
+  .hop-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; cursor: pointer; }
+  .hop-summary-slug { font-family: var(--font-mono); font-size: 12px; color: var(--text); text-transform: none; font-weight: 500; }
+  .hop-summary-meta { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); text-transform: none; font-weight: 400; }
   .field input:not([type=checkbox]):not([type=radio]), .field select { width: 100%; }
   .field input[type="text"], .field input[type="number"], .field input[type="date"] { font-family: var(--font-mono); }
   .dur-grp { display: flex; gap: 6px; align-items: stretch; }
@@ -820,9 +832,9 @@
   /* a tick-box with a sentence next to it (the base .field label style is for short field names) */
   .check-label, .field .check-label { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 12.5px; font-weight: 400; color: var(--text-dim); line-height: 1.45; cursor: pointer; }
   .check-label input { margin-top: 2px; flex: none; }
-  /* wide screens: give every field name the height of two lines, so inputs in one row line up even when a name wraps */
+  /* wide screens: keep labels clean and tight */
   @media (min-width: 721px) {
-    .hop-block > .form-grid > .field > label:first-child { min-height: 36px; display: flex; align-items: flex-end; }
+    .hop-block .field > label:first-child { min-height: 18px; display: flex; align-items: center; }
   }
   /* Textareas had no dark styling (only inputs/selects did), so they showed the browser's white with pale text. Low specificity on purpose: #tester-*, #limits-paste and inline styles still win. */
   textarea { background: var(--inset); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; color-scheme: dark; box-sizing: border-box; transition: border-color .14s var(--ease), box-shadow .14s var(--ease); }
@@ -1098,18 +1110,12 @@
   </section>
 
   <section class="admin-only" id="tools-section" data-collapse="catalog">
-    <div class="section-head"><h2>Catalog, limits &amp; model cards</h2><span class="count">tools you open when you need them</span></div>
+    <div class="section-head"><h2>All catalogs</h2><span class="count">cross-provider unlinked model discovery</span></div>
     <div class="row" style="gap:8px;flex-wrap:wrap;">
-      <button type="button" class="btn-secondary" id="tool-allmodels-btn" title="Every unlinked model across all providers that is free (or Literouter Basic) and usable right now">📚 Ready to add (all free)</button>
-      <button type="button" class="btn-secondary" id="tool-limits-btn">✏️ Edit Google / Literouter limits</button>
-      <button type="button" class="btn-secondary" id="tool-cards-btn">📄 Model cards</button>
-      <button type="button" class="btn-secondary" id="tool-gpaste-btn" title="Paste the AI Studio rate-limit table: no restart, no file to push">📋 Paste Google table</button>
-      <button type="button" class="btn-secondary" id="tool-lpaste-btn" title="Legacy fallback for secret/unlisted Literouter models or manual overrides (live /v1/models + /v1/balance are now automatic)">📋 Paste Literouter cards (legacy fallback)</button>
+      <button type="button" class="btn-secondary" id="tool-allmodels-btn" title="Read-only cross-provider list showing models not yet linked in models.json (paid hidden by default)">📚 Browse all catalogs (unlinked)</button>
     </div>
     <div id="tool-allmodels" hidden class="tool-panel"></div>
-    <div id="tool-limits" hidden class="tool-panel"></div>
-    <div id="tool-cards" hidden class="tool-panel"></div>
-    <div id="tool-lpaste" hidden class="tool-panel"></div>
+    <div id="tool-limits-home" hidden><div id="tool-limits" hidden class="tool-panel"></div></div>
   </section>
 
   <section class="admin-only" data-collapse="usage">
@@ -3182,23 +3188,33 @@
       }
       return chips.length ? `<div class="phead-quotas">${chips.join('')}</div>` : '';
     };
+    // Park #tool-limits safely before rewriting #providers.innerHTML so its DOM node & listeners survive re-renders.
+    const tlNode = $('#tool-limits'), tlHome = $('#tool-limits-home');
+    if (tlNode && tlHome && tlNode.parentElement !== tlHome) tlHome.appendChild(tlNode);
     $('#providers').innerHTML = visibleProviders.map(provider => {
       const rawItems = groups[provider] || [];
       const items = sortModelItems(isAllTab ? rawItems.filter(it => !it.entry.custom || leadProviderOf(it) === provider) : rawItems);
       const syncOpen = syncState[provider] && !syncState[provider].loading;
       const syncBtn = (!isAllTab && !UNSYNCABLE.has(provider)) ? `<button class="sync-btn" data-provider="${escapeHtml(provider)}">${syncOpen ? 'Hide catalog' : `Browse ${escapeHtml(PROVIDER_LABELS[provider] || provider)} catalog`}</button>` : '';
+      const googleTools = (!isAllTab && provider === 'google' && !USER_MODE)
+        ? `<button type="button" class="sync-api-btn" data-google-paste="1" title="Paste the AI Studio rate-limit table: no restart, no file to push">📋 Paste table</button><button type="button" class="sync-api-btn" data-google-limits="1" title="Edit saved Google RPM / TPM / RPD snapshot rows">✏️ Edit limits</button>`
+        : '';
       const cards = items.length ? `<div class="model-cards">${items.map(item => renderModelCard(item, isAllTab ? null : provider)).join('')}</div>` : '';
       return `<div class="provider-group" data-provider="${provider}">
         <div class="provider-group-head">
           <span class="pname">${providerBadge(provider)}<span>${escapeHtml(PROVIDER_LABELS[provider] || provider)} <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></span>
           ${renderProviderHeaderQuota(provider)}
-          <span>${syncBtn}${(!isAllTab && !UNSYNCABLE.has(provider)) ? `<button type="button" class="sync-api-btn ${syncApi[provider] && syncApi[provider].open ? 'on' : ''}" data-sync-api="${provider}" title="Show the exact API call behind this check, so you can test it by hand">API call</button>` : ''}</span>
+          <span style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">${googleTools}${syncBtn}${(!isAllTab && !UNSYNCABLE.has(provider)) ? `<button type="button" class="sync-api-btn ${syncApi[provider] && syncApi[provider].open ? 'on' : ''}" data-sync-api="${provider}" title="Show the exact API call behind this check, so you can test it by hand">API call</button>` : ''}</span>
         </div>
+        ${!isAllTab && provider === 'google' ? '<div id="google-limits-mount"></div>' : ''}
         ${isAllTab ? '' : renderSyncApi(provider)}
         ${isAllTab ? '' : renderSyncResult(provider)}
         ${cards || '<div class="empty-note">No models configured for this provider.</div>'}
       </div>`;
     }).join('');
+    // If the Google limits panel was open on the Google tab, re-attach it right under Google's header.
+    const gMount = $('#google-limits-mount');
+    if (gMount && tlNode && !tlNode.hidden) gMount.appendChild(tlNode);
 
     bindModelCardEvents();
     applyCardCaps();
@@ -5550,6 +5566,8 @@
     editingCustomFlag = Boolean(entry && entry.custom);
     editingPrivate = entry && Array.isArray(entry.private) ? entry.private.slice() : [];
     hopState = entry ? flattenEntry(entry) : [emptyHop()];
+    const multiHop = hopState.length > 1;
+    hopState.forEach((h, idx) => { h._open = !multiHop || (opts && opts.testHop === idx); h._advOpen = false; });
     $('#add-form-toggle').hidden = true;
     $('#add-model-panel').hidden = false;
     const th = opts && Number.isInteger(opts.testHop) ? opts.testHop : -1;
@@ -5880,10 +5898,39 @@
         ${!cloneableIds.length ? `<div style="font-size:10.5px;color:var(--text-faint);margin-top:4px;">No other models exist yet to copy from — this'll fill up once you've saved a few.</div>` : `<div style="font-size:10.5px;color:var(--text-faint);margin-top:4px;">One-time copy, not a live link — it becomes a normal editable hop below, independent of the original.</div>`}
       </div>`;
 
+      if (h._open === undefined) h._open = hopState.length <= 1 || h._testOpen;
+      const advBits = [];
+      if (h.kind) advBits.push(`kind:${h.kind}`);
+      if (h.privacy) advBits.push(h.privacy);
+      if (h.burnsOnFail && !(h.burnsOnFail === 'false' && (h.provider === 'nvidia' || h.provider === 'zai'))) advBits.push(h.burnsOnFail === 'true' ? 'burns-on-fail' : 'no-burn');
+      if (h.spendableOverride) advBits.push('spendable');
+      if (h.tpmLimit) advBits.push(`maxReq ${Number(h.tpmLimit).toLocaleString()}`);
+      if (h.maxTokens) advBits.push(`floor ${Number(h.maxTokens).toLocaleString()}`);
+      if (h.tools === 'false') advBits.push('no-tools');
+      if (h.timeoutMs) advBits.push(`timeout ${fmtDur(Number(h.timeoutMs))}`);
+      if (h.idleTimeoutMs) advBits.push(`idle ${fmtDur(Number(h.idleTimeoutMs))}`);
+      if (h.maxConcurrent) advBits.push(`conc ${h.maxConcurrent}`);
+      if (h.retryAsUnlimited !== '') advBits.push(`retry:${h.retryAsUnlimited === 'true' ? 'on' : 'off'}`);
+      if (h.basis) advBits.push(`basis:${h.basis}`);
+      if (h.finishAfterDisconnect !== '') advBits.push(`fad:${h.finishAfterDisconnect === 'true' ? 'on' : 'off'}`);
+      if (h.provider !== 'google' && h.rpm) advBits.push(`rpm ${h.rpm}`);
+      if (h.freeUntil) advBits.push(`free≤${h.freeUntil}`);
+      if (h.deprecatedOn) advBits.push(`dep:${h.deprecatedOn}`);
+      const advChips = advBits.map(b => `<span class="hop-adv-chip">${escapeHtml(b)}</span>`).join('');
+      const sumParts = [h.poolType || ''];
+      if (h.provider === 'google' && (h.rpm || h.tpm || h.rpd)) sumParts.push(`${h.rpm || '–'}/${h.tpm ? Math.round(h.tpm / 1000) + 'K' : '–'}/${h.rpd || '–'}`);
+      else if (h.dailyCap) sumParts.push(`cap ${h.dailyCap}`);
+      if (h.status && h.status !== 'active') sumParts.push(h.status);
+      const sumSlug = h.model ? `${PROVIDER_LABELS[h.provider] || h.provider} / ${h.model}` : '(unset hop)';
+      const sumMeta = sumParts.filter(Boolean).join(' · ');
+
       return `
-      <div class="hop-block">
+      <div class="hop-block${h._open ? '' : ' hop-collapsed'}">
         <div class="hop-block-label">
-          <span>${i === 0 ? 'Primary' : 'Fallback #' + i}</span>
+          <span class="hop-head-left" data-hop-toggle="${i}" title="Click to ${h._open ? 'collapse' : 'expand'} this hop">
+            <span>${h._open ? '▾' : '▸'} ${i === 0 ? 'Primary' : 'Fallback #' + i}</span>
+            ${!h._open ? `<span class="hop-summary-slug">${escapeHtml(sumSlug)}</span>${sumMeta ? `<span class="hop-summary-meta">(${escapeHtml(sumMeta)})</span>` : ''}${advChips}` : ''}
+          </span>
           <span class="hop-controls">
             ${i > 0 ? `<button type="button" class="hop-mini-btn" data-act="up" data-idx="${i}" title="Move earlier in the chain">↑</button>` : ''}
             ${i < hopState.length - 1 ? `<button type="button" class="hop-mini-btn" data-act="down" data-idx="${i}" title="Move later in the chain">↓</button>` : ''}
@@ -5894,61 +5941,47 @@
             ${hopState.length > 1 ? `<button type="button" class="hop-mini-btn remove" data-act="remove" data-idx="${i}" title="Remove this hop">✕</button>` : ''}
           </span>
         </div>
-        <div class="form-grid">
-          ${cloneRow}
-          <div class="field"><label>Model slug</label><input type="text" data-f="model" data-idx="${i}" value="${escapeHtml(h.model)}" placeholder="e.g. z-ai/glm4.7"></div>
-          <div class="field"><label>Provider</label><select data-f="provider" data-idx="${i}">${Object.keys(PROVIDER_LABELS).concat(h.provider && !PROVIDER_LABELS[h.provider] ? [h.provider] : []).map(p => `<option value="${escapeHtml(p)}" ${h.provider === p ? 'selected' : ''}>${escapeHtml(PROVIDER_LABELS[p] || `${p} (unknown)`)}</option>`).join('')}</select></div>
-          ${h._testOpen ? `<div class="field" style="grid-column:1 / -1;"><label>Reasoning schema</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select><div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Choose how this model expects reasoning parameters to be sent, or use ⚙ Setup above to detect it from an example instead. The controls below are generated from that schema.</div></div>` : ''}
-          ${h._testOpen ? renderTestArea(h, i) : `${renderReasoningNormal(h, i)}
-          ${renderCfgTest(h, i)}`}
-          <div class="field"><label>Status</label><select data-f="status" data-idx="${i}">${['active', 'experimental', 'deprecated', 'disabled'].map(st => `<option value="${st}" ${h.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select></div>
-          <div class="field"><label title="Non-chat models (STT/TTS/Music/Classifier/Embedding/Image/Video) are hidden from default Chat view and /v1/models unless requested.">Kind (opt.)</label><select data-f="kind" data-idx="${i}"><option value="" ${!h.kind ? 'selected' : ''}>Auto (${escapeHtml(MODEL_KIND_LABELS[inferKindClient(h)] || 'Chat')})</option>${Object.entries(MODEL_KIND_LABELS).map(([k, lbl]) => `<option value="${k}" ${h.kind === k ? 'selected' : ''}>${lbl}</option>`).join('')}</select></div>
-          <div class="field"><label title="Renewability / protection tier. Practically paid = non-renewable free permanent/welcome/referral credits (protected just like paid unless spendable override is checked).">Pool / renewability</label><select data-f="poolType" data-idx="${i}"><option value="unlimited" ${h.poolType === 'unlimited' ? 'selected' : ''}>Unlimited (∞)</option><option value="renewable" ${h.poolType === 'renewable' ? 'selected' : ''}>Renewable (use-or-lose reset)</option><option value="accumulating" ${h.poolType === 'accumulating' ? 'selected' : ''}>Accumulating (free rollover)</option><option value="practically-paid" ${h.poolType === 'practically-paid' ? 'selected' : ''}>Practically paid (finite rollover)</option><option value="paid" ${h.poolType === 'paid' ? 'selected' : ''}>Paid (REAL MONEY)</option></select></div>
-          <div class="field"><label title="Whether free-tier prompts/replies may be logged or used for training.">Data privacy (opt.)</label><select data-f="privacy" data-idx="${i}"><option value="" ${h.privacy === '' ? 'selected' : ''}>Auto (${h.provider === 'google' ? 'may-train' : 'unknown'})</option><option value="no-train" ${h.privacy === 'no-train' ? 'selected' : ''}>No training</option><option value="may-train" ${h.privacy === 'may-train' ? 'selected' : ''}>May train / review</option></select></div>
-          <div class="field"><label title="Does a failed/timed-out attempt still consume quota or credits? If Yes, silent hammering is disabled.">Failed try burns quota? (opt.)</label><select data-f="burnsOnFail" data-idx="${i}"><option value="" ${h.burnsOnFail === '' ? 'selected' : ''}>Auto</option><option value="false" ${h.burnsOnFail === 'false' ? 'selected' : ''}>No (safe to retry silently)</option><option value="true" ${h.burnsOnFail === 'true' ? 'selected' : ''}>Yes (careful — no hammering)</option></select></div>
-          <div class="field"><label class="check-label" style="margin-top:18px;" title="Use this for huge/expiring non-renewable grants (like a 12-month student credit) that you explicitly want treated as spendable."><input type="checkbox" data-f="spendableOverride" data-idx="${i}" ${h.spendableOverride ? 'checked' : ''}> Spendable override (treat finite grant as usable)</label></div>
-          <div class="field"> <label title="Skip this hop when a single request's estimated INPUT size is bigger than this. Not a per-minute budget — that is TPM (Google) below.">Max request size, tokens (opt.)</label><input type="number" data-f="tpmLimit" data-idx="${i}" value="${h.tpmLimit}"></div>
-          ${h.provider === 'google' ? `<div class="field"><label>RPM — requests/min (Google, opt.)</label><input type="number" data-f="rpm" data-idx="${i}" value="${h.rpm}" placeholder="blank = not tracked"></div>
-          <div class="field"><label>TPM — input tokens/min (Google, opt.)</label><input type="number" data-f="tpm" data-idx="${i}" value="${h.tpm}" placeholder="blank = not tracked"></div>
-          <div class="field"><label>RPD — requests/day (Google, opt.)</label><input type="number" data-f="rpd" data-idx="${i}" value="${h.rpd}" placeholder="blank = not tracked"><div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Google's published per-model limits. Only the ones you fill in are enforced; when one is used up the hop is skipped (next key, then next hop). RPM = requests per minute. TPM = INPUT tokens per minute (max_tokens/output isn't counted; one request bigger than the TPM can never pass). Both reset every minute. RPD = requests per day: once it's used up the model is out until midnight Pacific Time, whatever RPM/TPM say.</div></div>` : ''}
-          <div class="field"><label>Max tokens floor (opt.)</label><input type="number" data-f="maxTokens" data-idx="${i}" value="${h.maxTokens}" placeholder="blank = use what the client sends"><div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Raises a smaller client max_tokens up to this. For reasoning models that spend max_tokens on thinking AND the reply (e.g. 32000 for GLM-5.3).</div>${(Number(h.maxTokens) > 0 && Number(h.tpmLimit) > 0 && Number(h.maxTokens) >= Number(h.tpmLimit)) ? `<div style="font-size:11px;color:#d9822b;margin-top:4px;">⚠ Floor (${Number(h.maxTokens).toLocaleString()}) is ≥ Max request size (${Number(h.tpmLimit).toLocaleString()}). Prompt + max_tokens will always exceed the cap, so every request is skipped (NO_HOP). Raise Max request size or lower the floor.</div>` : ''}</div>
-          <div class="field"><label>Tool calling</label><select data-f="tools" data-idx="${i}"><option value="" ${h.tools === '' ? 'selected' : ''}>Allowed (default)</option><option value="false" ${h.tools === 'false' ? 'selected' : ''}>Not supported — skip this hop for tool requests</option></select></div>
-          ${h.provider === 'literouter' ? `<div class="field"><label>Daily cap (opt., Literouter)</label><input type="number" data-f="dailyCap" data-idx="${i}" value="${h.dailyCap}" placeholder="blank = unlimited"><div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Literouter's own per-model daily free-request cap (e.g. 5 or 30). Leave blank if Literouter lists it as unlimited — this drives the per-key rotation and the usage bars below, not the request itself.</div></div>` : ''}
-          <div class="field"><label title="How long one attempt may wait for the provider to start answering before it is cut. Stored as milliseconds.">Timeout (opt.)</label>${durGroup(`data-f="timeoutMs" data-idx="${i}"`, h.timeoutMs, defMs(h.provider, 'timeoutMs'))}<div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Blank = the default for this provider${defMs(h.provider, 'timeoutMs') != null ? ` (${fmtDur(defMs(h.provider, 'timeoutMs'))})` : ''} — change it in Defaults.</div></div>
-          <div class="field"><label>Free until (opt.)</label><input type="date" data-f="freeUntil" data-idx="${i}" value="${h.freeUntil}"></div>
-          <div class="field"><label>Deprecated on (opt.)</label><input type="date" data-f="deprecatedOn" data-idx="${i}" value="${h.deprecatedOn}"></div>
-          ${h.status === 'deprecated' ? `<div class="field"><label class="check-label" style="margin-top:18px;" title="Only checked models are hidden from the list unless you explicitly search or filter for deprecated."><input type="checkbox" data-f="deprecatedVerified" data-idx="${i}" ${h.deprecatedVerified ? 'checked' : ''}> Verified deprecated (hide by default)</label></div>
-          <div class="field" style="grid-column:1 / -1;"><label>Reason for deprecation (opt.)</label><input type="text" data-f="deprecatedReason" data-idx="${i}" list="dep-reason-presets-${i}" value="${escapeHtml(h.deprecatedReason || '')}" placeholder="e.g. Turned paid, Removed (HTTP 404), Replaced by…"><datalist id="dep-reason-presets-${i}"><option value="Removed by provider (HTTP 404 / gone)"><option value="Turned paid"><option value="No longer available to new users"><option value="Replaced by newer model"><option value="Terms / access gate"><option value="Permanently broken"></datalist></div>` : ''}
-          <div class="field" style="grid-column:1 / -1;">
-            <label>Retry-as-unlimited override (opt.)</label>
-            <select data-f="retryAsUnlimited" data-idx="${i}">
-              <option value="" ${h.retryAsUnlimited === '' ? 'selected' : ''}>Default (auto: on for poolType=unlimited, nvidia, or zai)</option>
-              <option value="true" ${h.retryAsUnlimited === 'true' ? 'selected' : ''}>Force ON — retry this hop up to ~100x on flaky errors before falling back</option>
-              <option value="false" ${h.retryAsUnlimited === 'false' ? 'selected' : ''}>Force OFF — try once, then fall back immediately</option>
-            </select>
-            <div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Only use this to override the default — e.g. an nvidia model you've found is actually capped, so it shouldn't get the 100x-retry treatment.</div>
+        <div ${h._open ? '' : 'hidden'}>
+          <div class="form-grid-basic">
+            <div class="field"><label>Model slug</label><input type="text" data-f="model" data-idx="${i}" value="${escapeHtml(h.model)}" placeholder="e.g. z-ai/glm4.7"></div>
+            <div class="field"><label>Provider</label><select data-f="provider" data-idx="${i}">${Object.keys(PROVIDER_LABELS).concat(h.provider && !PROVIDER_LABELS[h.provider] ? [h.provider] : []).map(p => `<option value="${escapeHtml(p)}" ${h.provider === p ? 'selected' : ''}>${escapeHtml(PROVIDER_LABELS[p] || `${p} (unknown)`)}</option>`).join('')}</select></div>
+            <div class="field"><label>Status</label><select data-f="status" data-idx="${i}">${['active', 'experimental', 'deprecated', 'disabled'].map(st => `<option value="${st}" ${h.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select></div>
+            <div class="field"><label title="Renewability / protection tier. Practically paid = non-renewable free permanent/welcome/referral credits (protected just like paid unless spendable override is checked).">Pool / renewability</label><select data-f="poolType" data-idx="${i}"><option value="unlimited" ${h.poolType === 'unlimited' ? 'selected' : ''}>Unlimited (∞)</option><option value="renewable" ${h.poolType === 'renewable' ? 'selected' : ''}>Renewable (use-or-lose reset)</option><option value="accumulating" ${h.poolType === 'accumulating' ? 'selected' : ''}>Accumulating (free rollover)</option><option value="practically-paid" ${h.poolType === 'practically-paid' ? 'selected' : ''}>Practically paid (finite rollover)</option><option value="paid" ${h.poolType === 'paid' ? 'selected' : ''}>Paid (REAL MONEY)</option></select></div>
+            ${h.provider === 'google' ? `<div class="field"><label>RPM (Google)</label><input type="number" data-f="rpm" data-idx="${i}" value="${h.rpm}" placeholder="blank = untracked"></div>
+            <div class="field"><label>TPM input/min (Google)</label><input type="number" data-f="tpm" data-idx="${i}" value="${h.tpm}" placeholder="blank = untracked"></div>
+            <div class="field"><label>RPD / day (Google)</label><input type="number" data-f="rpd" data-idx="${i}" value="${h.rpd}" placeholder="blank = untracked"></div>` : ''}
+            ${h.provider === 'literouter' ? `<div class="field"><label>Daily cap (Literouter)</label><input type="number" data-f="dailyCap" data-idx="${i}" value="${h.dailyCap}" placeholder="blank = unlimited"></div>` : ''}
           </div>
-          ${h.provider !== 'google' ? `<div class="field"><label title="Cap on requests per minute for this provider account. Checked BEFORE sending, so a refused try is never spent. Blank = the default for this provider (Admin → Defaults).">Requests/min cap (opt.)</label><input type="number" min="1" data-f="rpm" data-idx="${i}" value="${h.rpm}" placeholder="${defHint(h.provider, 'rpm', false, 'blank = not tracked')}"></div>` : ''}
-          <div class="field"><label title="What this hop's quota is counted in. Points = every request is one try, tokens never matter. Tokens = per-minute tokens bind. Both = request counts and per-minute tokens both bind (Google AI Studio gemma).">Limit basis (opt.)</label>
-            <select data-f="basis" data-idx="${i}">
-              <option value="" ${h.basis === '' ? 'selected' : ''}>Auto (from the limits above)</option>
-              <option value="points" ${h.basis === 'points' ? 'selected' : ''}>Points — requests are what is counted</option>
-              <option value="tokens" ${h.basis === 'tokens' ? 'selected' : ''}>Tokens — tokens per minute bind</option>
-              <option value="both" ${h.basis === 'both' ? 'selected' : ''}>Both — requests and tokens bind</option>
-            </select>
-          </div>
-          <div class="field">
-            <label title="If the client disconnects (closed tab, lost internet) while this hop is answering, keep generating and write the whole reply to the log so it can be pasted back in.">Finish after disconnect (opt.)</label>
-            <select data-f="finishAfterDisconnect" data-idx="${i}">
-              <option value="" ${h.finishAfterDisconnect === '' ? 'selected' : ''}>${defFinishLabel(h.provider)}</option>
-              <option value="true" ${h.finishAfterDisconnect === 'true' ? 'selected' : ''}>Force ON — e.g. a "N messages" plan where the request is already spent</option>
-              <option value="false" ${h.finishAfterDisconnect === 'false' ? 'selected' : ''}>Force OFF — cancel upstream when the client leaves</option>
-            </select>
-          </div>
-          <div class="field"><label title="Once the reply is streaming: how long it may go silent before the connection is closed. Stored as milliseconds.">Silence limit mid-reply (opt.)</label>${durGroup(`data-f="idleTimeoutMs" data-idx="${i}"`, h.idleTimeoutMs, defMs(h.provider, 'idleTimeoutMs'))}<div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Separate from the timeout above, which is the wait for the FIRST output.</div></div>
-          <div class="field"><label title="Provider allows only this many generations at once. 1 = a ghost generation would block your retry, so finish-after-disconnect is never used.">Max concurrent generations (opt.)</label><input type="number" min="1" data-f="maxConcurrent" data-idx="${i}" value="${h.maxConcurrent}" placeholder="blank = no known limit"></div>
+          ${h._testOpen ? `<div class="field" style="margin-bottom:8px;"><label>Reasoning schema</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select></div>` : ''}
+          ${h._testOpen ? renderTestArea(h, i) : `${renderReasoningNormal(h, i)}${renderCfgTest(h, i)}`}
+          ${h.status === 'deprecated' ? `<div class="form-grid-basic" style="margin-top:8px;"><div class="field"><label class="check-label" title="Only checked models are hidden from the list unless you explicitly search or filter for deprecated."><input type="checkbox" data-f="deprecatedVerified" data-idx="${i}" ${h.deprecatedVerified ? 'checked' : ''}> Verified deprecated (hide by default)</label></div>
+          <div class="field" style="grid-column:span 2;"><label>Reason for deprecation (opt.)</label><input type="text" data-f="deprecatedReason" data-idx="${i}" list="dep-reason-presets-${i}" value="${escapeHtml(h.deprecatedReason || '')}" placeholder="e.g. Turned paid, Removed (HTTP 404), Replaced by…"><datalist id="dep-reason-presets-${i}"><option value="Removed by provider (HTTP 404 / gone)"><option value="Turned paid"><option value="No longer available to new users"><option value="Replaced by newer model"><option value="Terms / access gate"><option value="Permanently broken"></datalist></div></div>` : ''}
+          <div class="field" style="margin-top:6px;"><label>Notes (opt.)</label><input type="text" data-f="notes" data-idx="${i}" value="${escapeHtml(h.notes)}" placeholder="Optional note about this hop"></div>
+          <details class="hop-adv" data-hop-adv="${i}"${h._advOpen ? ' open' : ''}>
+            <summary>${h._advOpen ? '▾' : '▸'} Advanced settings ${advChips || '<span style="color:var(--text-faint);font-size:11px;">(all defaults)</span>'}</summary>
+            <div class="hop-adv-body">
+              <div class="form-grid">
+                ${cloneRow}
+                <div class="field"><label title="Non-chat models (STT/TTS/Music/Classifier/Embedding/Image/Video) are hidden from default Chat view and /v1/models unless requested.">Kind (opt.)</label><select data-f="kind" data-idx="${i}"><option value="" ${!h.kind ? 'selected' : ''}>Auto (${escapeHtml(MODEL_KIND_LABELS[inferKindClient(h)] || 'Chat')})</option>${Object.entries(MODEL_KIND_LABELS).map(([k, lbl]) => `<option value="${k}" ${h.kind === k ? 'selected' : ''}>${lbl}</option>`).join('')}</select></div>
+                <div class="field"><label title="Whether free-tier prompts/replies may be logged or used for training.">Data privacy (opt.)</label><select data-f="privacy" data-idx="${i}"><option value="" ${h.privacy === '' ? 'selected' : ''}>Auto (${h.provider === 'google' ? 'may-train' : 'unknown'})</option><option value="no-train" ${h.privacy === 'no-train' ? 'selected' : ''}>No training</option><option value="may-train" ${h.privacy === 'may-train' ? 'selected' : ''}>May train / review</option></select></div>
+                <div class="field"><label title="Does a failed/timed-out attempt still consume quota or credits? If Yes, silent hammering is disabled.">Failed try burns quota?</label><select data-f="burnsOnFail" data-idx="${i}"><option value="" ${h.burnsOnFail === '' ? 'selected' : ''}>Auto</option><option value="false" ${h.burnsOnFail === 'false' ? 'selected' : ''}>No (safe to retry silently)</option><option value="true" ${h.burnsOnFail === 'true' ? 'selected' : ''}>Yes (no hammering)</option></select></div>
+                <div class="field"><label class="check-label" style="margin-top:20px;" title="Use this for huge/expiring non-renewable grants that you explicitly want treated as spendable."><input type="checkbox" data-f="spendableOverride" data-idx="${i}" ${h.spendableOverride ? 'checked' : ''}> Spendable override</label></div>
+                <div class="field"><label title="Skip this hop when a single request's estimated INPUT size is bigger than this.">Max request size (tokens)</label><input type="number" data-f="tpmLimit" data-idx="${i}" value="${h.tpmLimit}" placeholder="blank = no cap"></div>
+                <div class="field"><label>Max tokens floor</label><input type="number" data-f="maxTokens" data-idx="${i}" value="${h.maxTokens}" placeholder="blank = client value">${(Number(h.maxTokens) > 0 && Number(h.tpmLimit) > 0 && Number(h.maxTokens) >= Number(h.tpmLimit)) ? `<div style="font-size:11px;color:#d9822b;margin-top:4px;">⚠ Floor ≥ Max request size — every request will skip.</div>` : ''}</div>
+                <div class="field"><label>Tool calling</label><select data-f="tools" data-idx="${i}"><option value="" ${h.tools === '' ? 'selected' : ''}>Allowed (default)</option><option value="false" ${h.tools === 'false' ? 'selected' : ''}>Not supported</option></select></div>
+                <div class="field"><label title="How long one attempt may wait for first output before cutting.">Timeout</label>${durGroup(`data-f="timeoutMs" data-idx="${i}"`, h.timeoutMs, defMs(h.provider, 'timeoutMs'))}</div>
+                <div class="field"><label title="Once streaming: how long it may go silent before closing.">Silence limit mid-reply</label>${durGroup(`data-f="idleTimeoutMs" data-idx="${i}"`, h.idleTimeoutMs, defMs(h.provider, 'idleTimeoutMs'))}</div>
+                <div class="field"><label title="Provider allows only this many generations at once.">Max concurrent</label><input type="number" min="1" data-f="maxConcurrent" data-idx="${i}" value="${h.maxConcurrent}" placeholder="blank = unlimited"></div>
+                ${h.provider !== 'google' ? `<div class="field"><label title="Cap on requests per minute for this provider account.">Requests/min cap</label><input type="number" min="1" data-f="rpm" data-idx="${i}" value="${h.rpm}" placeholder="${defHint(h.provider, 'rpm', false, 'blank = untracked')}"></div>` : ''}
+                <div class="field"><label>Limit basis</label><select data-f="basis" data-idx="${i}"><option value="" ${h.basis === '' ? 'selected' : ''}>Auto (from limits)</option><option value="points" ${h.basis === 'points' ? 'selected' : ''}>Points (requests)</option><option value="tokens" ${h.basis === 'tokens' ? 'selected' : ''}>Tokens (TPM binds)</option><option value="both" ${h.basis === 'both' ? 'selected' : ''}>Both</option></select></div>
+                <div class="field"><label>Finish after disconnect</label><select data-f="finishAfterDisconnect" data-idx="${i}"><option value="" ${h.finishAfterDisconnect === '' ? 'selected' : ''}>${defFinishLabel(h.provider)}</option><option value="true" ${h.finishAfterDisconnect === 'true' ? 'selected' : ''}>Force ON</option><option value="false" ${h.finishAfterDisconnect === 'false' ? 'selected' : ''}>Force OFF</option></select></div>
+                <div class="field"><label>Retry-as-unlimited</label><select data-f="retryAsUnlimited" data-idx="${i}"><option value="" ${h.retryAsUnlimited === '' ? 'selected' : ''}>Auto</option><option value="true" ${h.retryAsUnlimited === 'true' ? 'selected' : ''}>Force ON (~100× retry)</option><option value="false" ${h.retryAsUnlimited === 'false' ? 'selected' : ''}>Force OFF (try once)</option></select></div>
+                <div class="field"><label>Free until</label><input type="date" data-f="freeUntil" data-idx="${i}" value="${h.freeUntil}"></div>
+                <div class="field"><label>Deprecated on</label><input type="date" data-f="deprecatedOn" data-idx="${i}" value="${h.deprecatedOn}"></div>
+              </div>
+            </div>
+          </details>
         </div>
-        <div class="field"><label>Notes (opt.)</label><input type="text" data-f="notes" data-idx="${i}" value="${escapeHtml(h.notes)}"></div>
       </div>`;
     }).join('');
 
@@ -6021,6 +6054,25 @@
     $$('#hop-list [data-clone-search]').forEach(el => {
       const idx = +el.dataset.idx;
       el.addEventListener('blur', () => { const menu = $(`#hop-list [data-clone-menu="${idx}"]`); if (menu) menu.hidden = true; });
+    });
+
+    $$('#hop-list [data-hop-toggle]').forEach(el => {
+      el.addEventListener('click', () => {
+        const idx = +el.dataset.hopToggle;
+        if (!hopState[idx]) return;
+        hopState[idx]._open = !hopState[idx]._open;
+        renderHopList();
+      });
+    });
+    $$('#hop-list [data-hop-adv]').forEach(det => {
+      det.addEventListener('toggle', () => {
+        const idx = +det.dataset.hopAdv;
+        if (hopState[idx]) hopState[idx]._advOpen = det.open;
+        const sum = det.querySelector('summary');
+        if (sum && sum.firstChild && sum.firstChild.nodeType === 3) {
+          sum.firstChild.nodeValue = `${det.open ? '▾' : '▸'} Advanced settings `;
+        }
+      });
     });
 
     $$('#hop-list [data-f]').forEach(el => {
@@ -7003,7 +7055,7 @@
   (function () {
     const PAID_NOTE = 'costs money or this plan cannot reach it';
     const TIER_LABEL = { free: 'free', premium: 'basic', inaccessible: 'not reachable on this plan', paid: 'paid', paidonly: 'paid only', generous: 'generous free', thin: 'thin free', unknown: 'no tier info' };
-    const open = (id) => { ['tool-allmodels', 'tool-limits', 'tool-cards', 'tool-lpaste'].forEach(x => { if (x !== id) $('#' + x).hidden = true; }); const el = $('#' + id); el.hidden = !el.hidden; return !el.hidden; };
+    const open = (id) => { ['tool-allmodels', 'tool-limits'].forEach(x => { if (x !== id) { const n = $('#' + x); if (n) n.hidden = true; } }); const el = $('#' + id); if (!el) return false; el.hidden = !el.hidden; return !el.hidden; };
 
     // 1) every provider's models: linked vs not linked
     let allData = null, showPaid = false, allFilter = '';
@@ -7064,7 +7116,21 @@
       return { rows, meta };
     }
     async function loadLim() { lim = null; renderLim(); try { lim = await api('/admin/api/limits/table/' + limProv); } catch (e) { $('#tool-limits').innerHTML = `<div class="sync-result-note" style="color:var(--broken);">${escapeHtml(e.message || e)}</div>`; return; } renderLim(); }
-    $('#tool-limits-btn').addEventListener('click', () => { if (open('tool-limits') && !lim) loadLim(); });
+    // Google-only buttons live inside the Google AI Studio provider tab (delegated so they survive tab re-renders).
+    document.addEventListener('click', e => {
+      if (e.target.closest('[data-google-paste]')) {
+        const tl = $('#tool-limits'); if (tl) tl.hidden = true;
+        openLimitsPanel();
+      } else if (e.target.closest('[data-google-limits]')) {
+        limProv = 'google';
+        const tl = $('#tool-limits'), mount = $('#google-limits-mount');
+        if (!tl) return;
+        const show = tl.hidden || tl.parentElement !== mount;
+        if (show && mount) mount.appendChild(tl);
+        tl.hidden = !show;
+        if (show && !lim) loadLim();
+      }
+    });
     $('#tool-limits').addEventListener('change', e => { if (e.target.id === 'lim-prov') { limProv = e.target.value; loadLim(); } });
     $('#tool-limits').addEventListener('click', async e => {
       const del = e.target.closest('[data-lim-del]');
@@ -7099,8 +7165,10 @@
         <div style="margin-top:10px;">${saved.length ? saved.map(([k, c]) => `<details class="sync-tier"><summary>${escapeHtml(k)} <span class="sync-tier-count">${c.chars.toLocaleString()} chars</span><span class="sync-tier-hint">${escapeHtml((c.savedAt || '').slice(0, 10))} · ${escapeHtml(c.source || '')}</span></summary><div class="am-list" style="columns:1;">${(c.facts || []).map(f => `<div>${escapeHtml(f)}</div>`).join('') || '<div>no key lines recognised</div>'}</div><div style="padding:0 10px 8px;"><button type="button" class="btn-secondary" data-mc-view="${escapeHtml(k)}">Show full text</button> <button type="button" class="btn-secondary btn-danger" data-mc-del="${escapeHtml(k)}">Remove</button><pre class="mc-full" data-mc-full="${escapeHtml(k)}" hidden style="white-space:pre-wrap;max-height:300px;overflow:auto;font-size:11px;"></pre></div></details>`).join('') : '<div class="sync-result-note">No cards saved yet.</div>'}</div>`;
     }
     async function loadCards(msg) { try { cardsIdx = (await api('/admin/api/model-cards')).cards || {}; } catch (_) { cardsIdx = {}; } lastModelCards = cardsIdx; renderCards(msg); }
-    $('#tool-cards-btn').addEventListener('click', () => { if (open('tool-cards')) loadCards(); });
-    $('#tool-cards').addEventListener('click', async e => {
+    const cardsBtn = $('#tool-cards-btn'), cardsBox = $('#tool-cards');
+    if (cardsBtn && cardsBox) {
+      cardsBtn.addEventListener('click', () => { if (open('tool-cards')) loadCards(); });
+      cardsBox.addEventListener('click', async e => {
       if (e.target.id === 'mc-save') {
         const sel = ($('#mc-model-custom').value.trim() || $('#mc-model').value), i = sel.indexOf('/');
         if (i < 1) { $('#mc-msg').textContent = 'Pick a model (provider/model).'; return; }
@@ -7116,6 +7184,7 @@
       const d = e.target.closest('[data-mc-del]');
       if (d) { const k = d.dataset.mcDel, i = k.indexOf('/'); if (!confirm('Remove the saved card for ' + k + '?')) return; try { await api(`/admin/api/model-card?provider=${encodeURIComponent(k.slice(0, i))}&model=${encodeURIComponent(k.slice(i + 1))}`, { method: 'DELETE' }); await loadCards('Removed.'); loadAll(); } catch (err) { toast(err.message || String(err)); } }
     });
+    }
   })();
 
   // ---------- collapsible sections (Model tester, Defaults, Reasoning schemas): collapsed unless you opened them before ----------
@@ -7233,8 +7302,9 @@
         else { previewed = ''; $('#lit-apply').disabled = true; const gs = (r.githubSync || {}).limits || {}; st.textContent = gs.ok ? 'Saved and committed to GitHub.' : gs.skipped ? 'Saved locally only (GitHub sync not configured).' : 'Saved locally, but the GitHub commit failed.'; try { await loadAll(); } catch (_) {} }
       } catch (e) { $('#lit-result').innerHTML = ''; st.textContent = e.message; if (kind === 'preview') $('#lit-apply').disabled = true; }
     }
-    $('#tool-lpaste-btn').addEventListener('click', () => { const was = box.hidden; ['tool-allmodels', 'tool-limits', 'tool-cards'].forEach(x => { $('#' + x).hidden = true; }); box.hidden = !was; if (was) { render(); $('#lit-paste').focus(); } });
-    $('#tool-gpaste-btn').addEventListener('click', () => { ['tool-allmodels', 'tool-limits', 'tool-cards', 'tool-lpaste'].forEach(x => { $('#' + x).hidden = true; }); openLimitsPanel(); });
+    const lpasteBtn = $('#tool-lpaste-btn'), gpasteBtn = $('#tool-gpaste-btn');
+    if (lpasteBtn) lpasteBtn.addEventListener('click', () => { const was = box.hidden; ['tool-allmodels', 'tool-limits'].forEach(x => { const n = $('#' + x); if (n) n.hidden = true; }); box.hidden = !was; if (was) { render(); $('#lit-paste').focus(); } });
+    if (gpasteBtn) gpasteBtn.addEventListener('click', () => { ['tool-allmodels', 'tool-limits'].forEach(x => { const n = $('#' + x); if (n) n.hidden = true; }); openLimitsPanel(); });
     box.addEventListener('click', e => { if (e.target.id === 'lit-preview') call('preview'); else if (e.target.id === 'lit-apply') call('apply'); else if (e.target.id === 'lit-close') box.hidden = true; });
     box.addEventListener('input', e => { if (e.target.id === 'lit-paste' && e.target.value !== previewed) $('#lit-apply').disabled = true; });
   })();
