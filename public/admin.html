@@ -3236,16 +3236,37 @@
       topBar.innerHTML = `<span>Showing ${shown} of ${cards.length}</span><span style="display:inline-flex;align-items:center;gap:4px;">Rows: ${pills}</span>`;
       g.insertBefore(topBar, grid);
       const foot = document.createElement('div'); foot.className = 'cards-more';
-      foot.innerHTML = `<span>Showing ${shown} of ${cards.length}</span>${shown < cards.length ? `<button type="button" class="btn-secondary" data-cards-more="${escapeHtml(p)}" data-cols="${cols}">Show ${step} more row${step === 1 ? '' : 's'}</button>` : `<button type="button" class="btn-secondary" data-cards-less="${escapeHtml(p)}">Show fewer</button>`}`;
+      foot.innerHTML = `<span>Showing ${shown} of ${cards.length}</span>${shown < cards.length ? `<button type="button" class="btn-secondary" data-cards-more="${escapeHtml(p)}" data-cols="${cols}">Show ${step} more row${step === 1 ? '' : 's'}</button><button type="button" class="btn-secondary" data-cards-set="${escapeHtml(p)}" data-cards-val="all">Show all</button>` : `<button type="button" class="btn-secondary" data-cards-less="${escapeHtml(p)}">Show fewer</button>`}`;
       g.appendChild(foot);
     });
+  }
+  function scrollGroupTopIfShrank(p, prevShownCount) {
+    const g = Array.from($$('#providers .provider-group[data-provider]')).find(el => el.dataset.provider === p);
+    if (!g) return;
+    const nowShown = g.querySelectorAll(':scope > .model-cards > .model-card:not(.cap-hidden)').length;
+    if (nowShown < prevShownCount) {
+      const hdrH = ($('header.top') ? $('header.top').getBoundingClientRect().height : 57);
+      if (g.getBoundingClientRect().top < hdrH) g.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
   }
   document.addEventListener('click', e => {
     const setBtn = e.target.closest('[data-cards-set]');
     const more = e.target.closest('[data-cards-more]'), less = e.target.closest('[data-cards-less]');
-    if (setBtn) { const p = setBtn.dataset.cardsSet, v = setBtn.dataset.cardsVal; cardRows[p] = v === 'all' ? 'all' : Number(v); saveCardRows(); applyCardCaps(); }
+    if (setBtn) {
+      const p = setBtn.dataset.cardsSet, v = setBtn.dataset.cardsVal;
+      const g = setBtn.closest('.provider-group[data-provider]');
+      const prev = g ? g.querySelectorAll(':scope > .model-cards > .model-card:not(.cap-hidden)').length : 0;
+      cardRows[p] = v === 'all' ? 'all' : Number(v); saveCardRows(); applyCardCaps();
+      scrollGroupTopIfShrank(p, prev);
+    }
     else if (more) { const p = more.dataset.cardsMore; const cur = cardRows[p] == null ? 1 : cardRows[p]; cardRows[p] = (cur === 'all' ? 1 : cur) + 3; saveCardRows(); applyCardCaps(); }
-    else if (less) { delete cardRows[less.dataset.cardsLess]; saveCardRows(); applyCardCaps(); }
+    else if (less) {
+      const p = less.dataset.cardsLess;
+      const g = less.closest('.provider-group[data-provider]');
+      const prev = g ? g.querySelectorAll(':scope > .model-cards > .model-card:not(.cap-hidden)').length : 0;
+      delete cardRows[p]; saveCardRows(); applyCardCaps();
+      scrollGroupTopIfShrank(p, prev);
+    }
   });
   document.addEventListener('change', e => {
     const sel = e.target.closest('[data-cards-rows]'); if (!sel) return;
