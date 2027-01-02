@@ -4950,29 +4950,46 @@
   // reasoning values.
   function renderSchemaList() {
     const root = $('#schema-list');
-    const entries = Object.entries(reasoningSchemas);
-    $('#schema-count').textContent = entries.length + ' schema' + (entries.length === 1 ? '' : 's');
+    const schemaUsers = {};
+    for (const [mid, ent] of Object.entries(currentModels || {})) {
+      flattenHops(ent).forEach((h, i) => {
+        if (!h || !h.reasoningSchema) return;
+        const label = flattenHops(ent).length > 1 ? `${mid}#${i + 1}` : mid;
+        (schemaUsers[h.reasoningSchema] = schemaUsers[h.reasoningSchema] || []).push(label);
+      });
+    }
+    const allEntries = Object.entries(reasoningSchemas);
+    const rawUsers = schemaUsers.raw || [];
+    const entries = allEntries.filter(([id]) => id !== 'raw' || rawUsers.length > 0);
+    const hiddenRaw = allEntries.some(([id]) => id === 'raw') && rawUsers.length === 0;
+    $('#schema-count').textContent = entries.length + ' active' + (hiddenRaw ? ' · raw empty' : '');
     if (!entries.length) {
       root.innerHTML = '<div style="color:var(--text-faint);font-size:12px;">No schemas defined yet.</div>';
       return;
     }
     root.innerHTML = entries.map(([id, schema]) => {
+      const users = schemaUsers[id] || [];
       const roleBadge = id === 'thinking-and-effort'
         ? '<span class="badge active" style="margin-left:6px;">Primary blackbox</span>'
         : id === 'raw'
-          ? '<span class="badge tier-budgeted" style="margin-left:6px;">Intermediate override</span>'
+          ? `<span class="badge tier-budgeted" style="margin-left:6px;">${users.length} raw hop${users.length === 1 ? '' : 's'} to fold</span>`
           : '';
       const isCore = id === 'thinking-and-effort' || id === 'raw';
+      const dupBtn = isCore ? '' : `<button type="button" class="btn-secondary schema-dup-btn" data-id="${escapeHtml(id)}">Duplicate</button>`;
       const delBtn = isCore ? '' : `<button type="button" class="hop-mini-btn remove schema-del-btn" data-id="${escapeHtml(id)}" title="Delete custom schema">Remove</button>`;
+      const rawList = id === 'raw' && users.length
+        ? `<div style="font-size:11px;color:#C4B5FD;margin-top:3px;">In raw: ${escapeHtml(users.slice(0, 8).join(', '))}${users.length > 8 ? ` (+${users.length - 8} more)` : ''}</div>`
+        : '';
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
         <div>
-          <div style="font-family:var(--font-mono);font-size:12.5px;">${escapeHtml(id)}${roleBadge}</div>
+          <div style="font-family:var(--font-mono);font-size:12.5px;">${escapeHtml(id)}${roleBadge} <span style="font-size:11px;color:var(--text-faint);margin-left:6px;">${users.length} hop${users.length === 1 ? '' : 's'}</span></div>
           <div style="font-size:11px;color:var(--text-faint);">${escapeHtml(schema.label || '')} — ${escapeHtml(schema.transport || '')} — fields: ${escapeHtml(Object.keys(schema.fields || {}).join(', ') || 'none')}</div>
+          ${rawList}
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
           <button type="button" class="btn-secondary schema-edit-btn" data-id="${escapeHtml(id)}">Edit</button>
-          <button type="button" class="btn-secondary schema-dup-btn" data-id="${escapeHtml(id)}">Duplicate</button>
+          ${dupBtn}
           ${delBtn}
         </div>
       </div>`;
