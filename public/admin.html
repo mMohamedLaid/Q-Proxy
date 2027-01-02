@@ -4174,7 +4174,7 @@
     }
     return out;
   }
-  const BOOT_LINE_RE = /^(?:DATA_DIR=|Log DB active:|GitHub sync|GITHUB_TOKEN\/GITHUB_REPO|\[usage-state\] restored|Proxy running on port|Server clock:|OpenRouter keys loaded:|Literouter keys loaded:|Model presets loaded:|Could not load .*model-presets\.json)/;
+  const BOOT_LINE_RE = /^(?:DATA_DIR=|Log DB active:|GitHub sync|GITHUB_TOKEN\/GITHUB_REPO|\[usage-state\] restored|Proxy running on port|Server clock:|OpenRouter keys loaded:|Literouter keys loaded:|Model presets loaded:|Could not load .*model-presets\.json|\[openrouter\] loaded live|\[literouter\] loaded live|\[models\.dev\] loaded capability|\[amd\] loaded live|\[crowllm\] loaded)/;
   function isBootLine(l) {
     return !!l && !l.rid && !l.user && (l.level === 'INFO' || l.level === 'WARN') && BOOT_LINE_RE.test(String(l.msg || ''));
   }
@@ -4200,7 +4200,7 @@
           const dm = m.match(/^DATA_DIR=(\S+)/);
           if (dm) disk = dm[1];
         }
-        const parts = ['Server started'];
+        const parts = [port ? 'Server started' : 'Metadata refreshed'];
         if (port) parts.push(`port ${port}`);
         if (mode) parts.push(mode);
         if (orKeys || lrKeys) parts.push(`${orKeys ? `OR:${orKeys}` : ''}${orKeys && lrKeys ? ' ' : ''}${lrKeys ? `LR:${lrKeys}` : ''}`);
