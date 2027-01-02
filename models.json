@@ -21,7 +21,16 @@
     "status": "active",
     "notes": "Z.ai's free VISION model (listed as $0 on Z.ai's official pricing page). Confirmed working 2026-10-09/10. Like the other free flash models it is missing from Z.ai's /models list but answers fine.",
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemma-4-31b-g": {
     "model": "gemma-4-31b-it",
@@ -33,7 +42,16 @@
     "rpm": 30,
     "tpm": 16000,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemma-4-26b-g": {
     "model": "gemma-4-26b-a4b-it",
@@ -45,20 +63,47 @@
     "tpm": 16000,
     "rpd": 14400,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemma-4-31b-or": {
     "model": "google/gemma-4-31b-it:free",
     "provider": "openrouter",
     "status": "active",
     "notes": "262K context, 50/day per key",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemma-4-26b-or": {
     "model": "google/gemma-4-26b-a4b-it:free",
     "provider": "openrouter",
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemma-4-31b": {
     "custom": true,
@@ -106,7 +151,16 @@
     "rpm": 15,
     "tpm": 250000,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-flash-g": {
     "model": "gemini-3-flash-preview",
@@ -116,7 +170,16 @@
     "rpm": 5,
     "tpm": 250000,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-2.5-flash-g": {
     "model": "gemini-2.5-flash",
@@ -126,7 +189,16 @@
     "rpm": 5,
     "tpm": 250000,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-3.8-flash-g": {
     "model": "gemini-3.8-flash",
@@ -136,7 +208,16 @@
     "tpm": 250000,
     "rpd": 20,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-3.7-flash-g": {
     "model": "gemini-3.7-flash",
@@ -146,7 +227,16 @@
     "tpm": 250000,
     "rpd": 20,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-3.6-flash-g": {
     "model": "gemini-3.6-flash",
@@ -158,7 +248,16 @@
     "tpm": 250000,
     "rpd": 20,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "glm-5.3-flash-amd": {
     "model": "GLM-5.3-Flash",
@@ -166,7 +265,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "deepseek-v4.1-flash-amd": {
     "model": "DeepSeek-V4.1-Flash",
@@ -182,7 +290,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "glm-5.3-flash-nv": {
     "model": "z-ai/glm-5.3-flash",
@@ -192,7 +309,16 @@
     "maxTokens": 32000,
     "timeoutMs": 1200000,
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "kimi-k3.1-pro-nv": {
     "model": "moonshotai/kimi-k3.1-pro",
@@ -227,7 +353,16 @@
     },
     "maxTokens": 262144,
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "nemotron-3.5-super-vl-120b-a12b-nv": {
     "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -257,7 +392,16 @@
       "reasoning_effort": "chat_template_kwargs"
     },
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "glm-5.3-flash-cheap-free-lr": {
     "model": "glm-5.3-flash-cheap:free",
@@ -265,7 +409,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "glm-5.3-flash-free-lr": {
     "model": "glm-5.3-flash:free",
@@ -273,7 +426,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "deepseek-flash-free-lr": {
     "model": "deepseek-flash:free",
@@ -433,7 +595,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "qwen3-32b-free-lr": {
     "model": "qwen3-32b:free",
@@ -449,7 +620,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "openai-gpt-oss-safeguard-20b-free-lr": {
     "model": "openai-gpt-oss-safeguard-20b:free",
@@ -469,7 +649,16 @@
     "tpm": 250000,
     "rpd": 500,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-2.5-flash-lite-g": {
     "model": "gemini-2.5-flash-lite",
@@ -496,7 +685,16 @@
     "tpm": 250000,
     "rpd": 20,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-4-hydrogen-g": {
     "model": "gemini-4-hydrogen",
@@ -508,7 +706,16 @@
     "tpm": 250000,
     "rpd": 20,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "gemini-3.5-flash-lite-g": {
     "model": "gemini-3.5-flash-lite",
@@ -520,7 +727,16 @@
     "tpm": 250000,
     "rpd": 500,
     "poolType": "renewable",
-    "privacy": "may-train"
+    "privacy": "may-train",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "stepfun-ai-step-5-preview-nv": {
     "model": "stepfun-ai/step-5-preview",
@@ -529,7 +745,16 @@
     "reasoning": {},
     "status": "active",
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "nvidia-riva-translate-4b-instruct-v2-nv": {
     "model": "nvidia/riva-translate-4b-instruct-v2",
@@ -583,7 +808,16 @@
     "reasoning": {},
     "status": "active",
     "poolType": "unlimited",
-    "burnsOnFail": false
+    "burnsOnFail": false,
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "nvidia-llama-3.1-nemotron-safety-guard-8b-v3-nv": {
     "model": "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
@@ -618,7 +852,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "minicpm5-2b-amd": {
     "model": "MiniCPM5-2B",
@@ -634,7 +877,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "minicpm-v-4.7-35b-a3b-amd": {
     "model": "MiniCPM-V-4.7-35B-A3B",
@@ -642,7 +894,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "qwen3.8-27b-amd": {
     "model": "Qwen3.8-27B",
@@ -650,7 +911,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "deepseek-v4-flash-amd": {
     "model": "DeepSeek-V4-Flash",
@@ -690,7 +960,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "recursive-flint-v1.0-free-or": {
     "model": "recursive/flint-v1.0:free",
@@ -706,7 +985,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "openrouter-free-or": {
     "model": "openrouter/free",
@@ -714,7 +1002,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "nvidia-nemotron-3-ultra-550b-a55b-free-or": {
     "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -738,7 +1035,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "canopylabs-orpheus-arabic-saudi-gq": {
     "model": "canopylabs/orpheus-arabic-saudi",
@@ -774,7 +1080,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "openai-gpt-oss-120b-gq": {
     "model": "openai/gpt-oss-120b",
@@ -886,7 +1201,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "starcoder2-15b-nv": {
     "model": "bigcode/starcoder2-15b",
@@ -1246,7 +1570,16 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    }
   },
   "glm-5.3-free-or": {
     "model": "z-ai/glm-5.3:free",

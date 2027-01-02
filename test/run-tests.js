@@ -282,7 +282,7 @@ async function main() {
     }
     check('tpm: rolling minute budget — 12K used, +6K would exceed 16K -> blocked', windowBlocked, secondBody.slice(0, 200));
     let blockJ = {}; try { blockJ = JSON.parse(secondBody); } catch (_) {}
-    check('tpm: block says exactly what is full (12,000 of 16,000 used, needs ≈ 6,000)', /12,000 of 16,000 input tokens already used this minute and this request needs ≈ 6,000/.test(blockJ.error?.message || ''), secondBody.slice(0, 300));
+    check('tpm: block says exactly what is full (12,004 of 16,000 used, needs ≈ 6,004 incl. message overhead)', /12,004 of 16,000 input tokens already used this minute and this request needs ≈ 6,004/.test(blockJ.error?.message || ''), secondBody.slice(0, 300));
     check('tpm: half-full minute -> "try again in ~Ns" (+ retry_after_s + Retry-After header)', /try again in ~\d+s/.test(blockJ.error?.message || '') && blockJ.error?.retry_after_s >= 1 && blockJ.error?.retry_after_s <= 60, JSON.stringify(blockJ.error));
     // A 503 "high demand" spends no Google quota, so it must be given back; a real answer counts.
     r = await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({
@@ -435,7 +435,7 @@ async function main() {
     r = await fetch(BASE + '/admin/api/models', { method: 'POST', headers: admin2, body: JSON.stringify({ id: 'zz-nv-cap', entry: { model: 'nv-x', provider: 'nvidia', status: 'active', limitType: 'rate-limited', tpmLimit: 4000 } }) }); await r.text();
     r = await chat({ model: 'zz-nv-cap', max_tokens: 5000, messages: [{ role: 'user', content: 'x'.repeat(400) }] });
     j = await r.json().catch(() => ({}));
-    check('tpm list: non-listed provider still counts max_tokens (prompt 100 + 5,000 > 4,000)', r.status === 503 && /prompt 100 \+ max_tokens 5,000\) is over the max request size of 4,000 set for this model/.test(j.error?.message || ''), JSON.stringify(j.error));
+    check('tpm list: non-listed provider still counts max_tokens (prompt 104 + 5,000 > 4,000 incl. message overhead)', r.status === 503 && /prompt 104 \+ max_tokens 5,000\) is over the max request size of 4,000 set for this model/.test(j.error?.message || ''), JSON.stringify(j.error));
     r = await chat({ model: 'zz-nv-cap', max_tokens: 1000, messages: [{ role: 'user', content: 'x'.repeat(400) }] });
     check('tpm list: same model, smaller max_tokens passes', r.status === 200, 'got ' + r.status); await r.text();
     r = await fetch(BASE + '/admin/api/models/zz-nv-cap', { method: 'DELETE', headers: admin2 }); await r.text();
@@ -1643,6 +1643,23 @@ async function main() {
         (sy2.noLongerListed || []).includes('zz-bundle-hop-b:free'), JSON.stringify(sy2.noLongerListed));
       await (await fetch(BASE + '/admin/api/models/zz-solo-bundle', { method: 'DELETE', headers: admin2 })).text();
       await (await fetch(BASE + '/admin/api/models/zz-bundle-hop-a-free-cr', { method: 'DELETE', headers: admin2 })).text();
+    }
+
+    // ── Phase 1: image token estimates + stream_options.include_usage + tokenCalibration ──
+    {
+      await addHop('zz-p1-g', { provider: 'google', model: 'zz-p1-img', tpm: 1500, rpm: 30, rpd: 100 });
+      setScenario(okReply);
+      // Tiny text + 1 image (Google image estimate = 1112 + overhead > 0; 2 images = 2224 > 1500 TPM -> blocked!)
+      const twoImg = [{ role: 'user', content: [{ type: 'text', text: 'hi' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } }] }];
+      const imgBlock = await chat({ model: 'zz-p1-g', messages: twoImg });
+      const imgBody = await imgBlock.text();
+      check('phase1: image_url parts count toward Google TPM (2 images = 2,229 > 1,500 -> blocked)', imgBlock.status === 503 && /2,229 input tokens/.test(imgBody), imgBody.slice(0, 220));
+      setScenario({ mode: 'stream', chunks: ['hi'] });
+      await (await chat({ model: 'zz-p1-g', stream: true, messages: [{ role: 'user', content: 'hi' }] })).text();
+      check('phase1: Google stream requests include stream_options.include_usage', sentBody().stream_options?.include_usage === true, JSON.stringify(sentBody().stream_options));
+      const ur = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+      check('phase1: /admin/api/usage exposes tokenCalibration map', ur.tokenCalibration && typeof ur.tokenCalibration === 'object', JSON.stringify(Object.keys(ur)));
+      await (await fetch(BASE + '/admin/api/models/zz-p1-g', { method: 'DELETE', headers: admin2 })).text();
     }
 
     // ── chat-route lockout + /budget (kept last: the lockout blocks this IP's chat calls) ──

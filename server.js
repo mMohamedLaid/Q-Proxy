@@ -1242,10 +1242,10 @@ function checkRateLimit(apiKey) {
 }
 
 // ============================================================
-// TOKEN ESTIMATE (rough heuristic — chars/4 — good enough for a threshold check)
+// TOKEN ESTIMATE (weighted regex + image tokens — avoids chars/4 undercounting code/JSON/CJK/images)
 // ============================================================
 // Text-ish size of a message, including the shapes coding agents send:
-// array content parts ([{type:'text', text}, ...]) and assistant tool_calls.
+// array content parts ([{type:'text', text}, {type:'image_url', ...}]) and assistant tool_calls.
 function messageText(m) {
   let t = '';
   if (typeof m?.content === 'string') t = m.content;
@@ -1253,7 +1253,33 @@ function messageText(m) {
   if (Array.isArray(m?.tool_calls) && m.tool_calls.length) t += ' ' + JSON.stringify(m.tool_calls);
   return t;
 }
-// ~4 chars per token — rough, but it matched a real NIM run for GLM-5.3.
+function estimateTextTokens(text) {
+  if (!text) return 0;
+  const s = String(text);
+  const cjk = (s.match(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/g) || []).length;
+  const otherNonLatin = (s.match(/[\u0400-\u07ff\u0900-\u1fff]/g) || []).length;
+  const punct = (s.match(/[^\w\s\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\u0400-\u07ff\u0900-\u1fff]/g) || []).length;
+  const spaces = (s.match(/\s+/g) || []).length;
+  const latin = Math.max(0, s.length - cjk - otherNonLatin - punct - spaces);
+  return Math.ceil(latin * 0.25 + cjk * 0.65 + otherNonLatin * 0.55 + punct * 0.45 + spaces * 0.20);
+}
+const IMAGE_TOKEN_ESTIMATE_BY_PROVIDER = {
+  google: 1112,
+  groq: 1837,
+  literouter: 2000,
+  zai: 820,
+  amd: 700,
+  nvidia: 820,
+  openrouter: 550,
+  crowllm: 820,
+};
+function estimateImageTokens(part, provider) {
+  if (!part || typeof part !== 'object') return 0;
+  if (part.type !== 'image_url' && part.type !== 'image') return 0;
+  const base = IMAGE_TOKEN_ESTIMATE_BY_PROVIDER[provider] || 1000;
+  return part.image_url?.detail === 'low' ? Math.min(base, 300) : base;
+}
+// ~4 chars per token — quick display helper for log size summaries.
 function sizeStr(chars) {
   return `${chars} chars ≈ ${Math.round(chars / 4)} tokens`;
 }
@@ -1267,9 +1293,17 @@ function humanDuration(ms) {
   const sec = totalSec % 60;
   return h > 0 ? `${h}h ${m}m ${sec}s` : `${m}m ${sec}s`;
 }
-function estimateTokens(messages) {
-  const text = (messages || []).map(messageText).join(' ');
-  return Math.ceil(text.length / 4);
+function estimateTokens(messages, provider) {
+  const arr = Array.isArray(messages) ? messages : [];
+  let n = 0;
+  for (const m of arr) {
+    n += 4; // role/message framing overhead
+    n += estimateTextTokens(messageText(m));
+    if (Array.isArray(m?.content)) {
+      for (const p of m.content) n += estimateImageTokens(p, provider);
+    }
+  }
+  return n;
 }
 
 // What a provider's TPM (tokens per minute) actually counts: INPUT tokens —
@@ -1295,17 +1329,17 @@ function secsToNextMinute() { return Math.max(1, Math.ceil((60000 - (Date.now() 
 // "models/gemini-…"; the wire name is left alone, only the label is tidied.
 function displayModel(provider, model) { return provider === 'google' ? String(model || '').replace(/^models\//i, '') : model; }
 function hopLabel(pc) { return `${pc.provider}/${displayModel(pc.provider, pc.model)}`; }
-function estimateInputTokens(req) {
-  let n = estimateTokens(req && req.messages);
+function estimateInputTokens(req, provider) {
+  let n = estimateTokens(req && req.messages, provider);
   for (const k of ['tools', 'response_format']) {
-    if (req && req[k]) { try { n += Math.ceil(JSON.stringify(req[k]).length / 4); } catch (_) { /* unserializable — ignore */ } }
+    if (req && req[k]) { try { n += estimateTextTokens(JSON.stringify(req[k])); } catch (_) { /* unserializable — ignore */ } }
   }
   return n;
 }
 // Tokens a request counts against a limit on `provider`: input only where
 // that is known (tpmCountsInputOnly), input + max_tokens where it isn't.
 function estimateRequestTokens(req, provider) {
-  const input = estimateInputTokens(req);
+  const input = estimateInputTokens(req, provider);
   return tpmCountsInputOnly(provider) ? input : input + ((req && req.max_tokens) || 0);
 }
 
@@ -1781,6 +1815,8 @@ async function saveUsageStateNow(commitMessage) {
     providerUsage,
     creditPoolState,
     groqRateLimits,
+    googleCalibration,
+    tokenCalibration,
   };
   const json = JSON.stringify(snapshot, null, 2);
   writeFileAtomic(USAGE_STATE_PATH, json);
@@ -1821,6 +1857,18 @@ function hydrateUsageStateFromDisk() {
   if (saved.literouterFreeModelCursor) Object.assign(literouterFreeModelCursor, saved.literouterFreeModelCursor);
   if (saved.creditPoolState && typeof saved.creditPoolState === 'object') Object.assign(creditPoolState, saved.creditPoolState);
   if (saved.groqRateLimits && typeof saved.groqRateLimits === 'object') Object.assign(groqRateLimits, saved.groqRateLimits);
+  if (saved.googleCalibration && typeof saved.googleCalibration === 'object' && !Array.isArray(saved.googleCalibration)) {
+    for (const [k, c] of Object.entries(saved.googleCalibration)) {
+      if (!isReservedKey(k) && c && typeof c === 'object') googleCalibration[k] = { n: Number(c.n) || 0, est: Number(c.est) || 0, actual: Number(c.actual) || 0 };
+    }
+  }
+  if (saved.tokenCalibration && typeof saved.tokenCalibration === 'object' && !Array.isArray(saved.tokenCalibration)) {
+    for (const [k, c] of Object.entries(saved.tokenCalibration)) {
+      if (!isReservedKey(k) && c && typeof c === 'object') {
+        tokenCalibration[k] = { n: Number(c.n) || 0, est: Number(c.est) || 0, actual: Number(c.actual) || 0, ewmaErr: Number(c.ewmaErr) || 0, p95Margin: Number(c.p95Margin) || 0, lastAt: Number(c.lastAt) || 0 };
+      }
+    }
+  }
   if (typeof saved.literouterLastResetDay === 'string') literouterLastResetDay = saved.literouterLastResetDay;
   if (typeof saved.literouterRotationIndex === 'number') literouterRotationIndex = saved.literouterRotationIndex;
   // "Most used": per-model request counts survive restarts (Render restarts the service whenever it sleeps or redeploys).
@@ -2227,6 +2275,23 @@ function refundGoogleWindow(model, keyIndex, hop, estimatedTokens, at) {
 // counted = our counters kept the use (success, or a failure that still spends quota); refunded = we gave it back (5xx / never arrived).
 const googleUseLog = [];
 const googleCalibration = {};   // model -> { n, est, actual }  (our token estimate vs the prompt_tokens Google reported)
+const tokenCalibration = {};    // `${provider}|${model}` -> { n, est, actual, ewmaErr, p95Margin, lastAt }
+function recordTokenCalibration(provider, model, estTokens, actualTokens) {
+  if (!provider || !model || !Number.isFinite(actualTokens) || actualTokens < 0 || !Number.isFinite(estTokens) || estTokens <= 0) return;
+  const key = `${provider}|${provider === 'google' ? normalizeGoogleModelId(model) : model}`;
+  if (isReservedKey(key)) return;
+  const c = tokenCalibration[key] || (tokenCalibration[key] = { n: 0, est: 0, actual: 0, ewmaErr: 0, p95Margin: 0.1, lastAt: 0 });
+  const underErr = Math.max(0, (actualTokens / estTokens) - 1);
+  c.n++;
+  c.est += estTokens;
+  c.actual += actualTokens;
+  c.ewmaErr = c.n === 1 ? underErr : +(0.2 * underErr + 0.8 * c.ewmaErr).toFixed(4);
+  // Asymmetric quantile tracker: jump up faster on underestimates than decay down.
+  const nextMargin = underErr > c.p95Margin ? c.p95Margin + 0.25 * (underErr - c.p95Margin) : c.p95Margin * 0.98;
+  c.p95Margin = Math.min(1.5, Math.max(0, +nextMargin.toFixed(4)));
+  c.lastAt = Date.now();
+  markUsageStateDirty();
+}
 function noteGoogleUse(model, keyIndex, status, counted, estTokens, extra) {
   const canon = normalizeGoogleModelId(model);
   googleUseLog.push({ at: Date.now(), model: canon, key: keyIndex, status: status || null, counted, estTokens, ...(extra || {}) });
@@ -2429,7 +2494,7 @@ function hopDailyQuotaStats(hop) {
     const cap = Number(hop.dailyCap);
     let used = 0;
     try {
-      const pool = creditPoolUsage('amd', 'AMD_API_KEY', AMD_RESET_UTC_HOUR, cap);
+      const pool = creditPoolUsage('amd', AMD_KEY_ENV_NAME, AMD_RESET_UTC_HOUR, cap);
       if (pool && Number.isFinite(pool.used)) used = pool.used;
     } catch (_) {}
     return { remaining: Math.max(0, cap - used), cap, rpm: Number(hop.rpm) > 0 ? Number(hop.rpm) : AMD_BASE_RPM };
@@ -3699,6 +3764,9 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
 
     const extraBody = getReasoningBody(providerConfig);
     const body = { ...hopReq, model: providerConfig.model, ...(extraBody || {}) };
+    if (stream && !body.stream_options && (providerConfig.provider === 'google' || providerConfig.provider === 'groq' || providerConfig.provider === 'nvidia')) {
+      body.stream_options = { include_usage: true };
+    }
     if (providerConfig.provider === 'groq') {
       const dropped = stripGroqUnsupported(body);
       if (dropped.length) log('INFO', `Groq answers 400 to ${dropped.join(', ')} — removed from the request to ${providerConfig.model}`);
@@ -3894,7 +3962,7 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
           provider: providerConfig.provider, model: providerConfig.model, outcome: 'used',
           ...(attemptNum > 1 ? { retries: attemptNum - 1 } : {})
         });
-        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, attempts, ...(pickedGoogleKey ? { google: { hop: providerConfig, keyIndex: pickedGoogleKey.keyIndex, est: googleEstTokens, at: googleReservedAt } } : {}) };
+        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, estInputTokens: estimateInputTokens(hopReq, providerConfig.provider), attempts, ...(pickedGoogleKey ? { google: { hop: providerConfig, keyIndex: pickedGoogleKey.keyIndex, est: googleEstTokens, at: googleReservedAt } } : {}) };
 
       } catch (err) {
         const status = err.response?.status;
@@ -4419,7 +4487,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       clearKeepAliveOnly();
     };
 
-    const { response, usedProvider, usedModel, sentMaxTokens, attempts, google } = await makeAPICall(model, nimRequest, stream || false, {
+    const { response, usedProvider, usedModel, sentMaxTokens, attempts, google, estInputTokens } = await makeAPICall(model, nimRequest, stream || false, {
       // afterTry: a retry or the next hop is about to start. Nobody is waiting for the reply, so a failed try ends the request
       // (only the try already in flight is allowed to finish); a first try on this hop may still start if the hop can finish.
       clientGone: (pc, afterTry) => clientGone || stopped || (detached && (afterTry || !canFinishAfterDisconnect(pc || currentHopCfg))), signal: abortCtl.signal, rid, user: userName,
@@ -4610,6 +4678,22 @@ app.post('/v1/chat/completions', async (req, res) => {
 
       // Silence once the stream is open (see streamIdleMs). On a stall: close the upstream; the normal stream-end
       // handling below closes the reply out cleanly for the client (STREAM_CUT).
+      let streamUsage = null;
+      let streamUsageRecorded = false;
+      const recordStreamUsage = () => {
+        if (streamUsageRecorded || !streamUsage) return;
+        streamUsageRecorded = true;
+        const pt = Number(streamUsage.prompt_tokens);
+        if (Number.isFinite(pt)) {
+          if (google) reconcileGoogleTokens(google.hop.model, google.keyIndex, google.hop, google.est, pt, google.at);
+          recordTokenCalibration(usedProvider, usedModel, estInputTokens || (google && google.est) || 0, pt);
+        }
+        if (usedProvider === 'amd') {
+          const ct = Number(streamUsage.completion_tokens) || 0;
+          const cached = Number(streamUsage.prompt_tokens_details?.cached_tokens) || 0;
+          if (Number.isFinite(pt) || ct > 0) recordAmdPoints(usedModel, Number.isFinite(pt) ? pt : 0, ct, cached);
+        }
+      };
       const idleDog = makeIdleWatchdog(streamIdleMs(currentHopCfg), (ms) => {
         log('WARN', `[STREAM_STALL] ${currentHop} sent nothing for ${shortDuration(ms)} mid-stream — closing the upstream`, 'both', rid, userName);
         try { response.data.destroy(); } catch (_) { /* gone */ }
@@ -4623,10 +4707,11 @@ app.post('/v1/chat/completions', async (req, res) => {
         lines.forEach(line => {
           if (!line.startsWith('data: ')) return;
           markFirstOutput();
-          if (line.includes('[DONE]')) { emitTail('stop', false); return; }
+          if (line.includes('[DONE]')) { recordStreamUsage(); emitTail('stop', false); return; }
 
           try {
             const data = JSON.parse(line.slice(6));
+            if (data.usage && typeof data.usage === 'object') streamUsage = data.usage;
             lastMeta = { id: data.id, created: data.created, model: data.model };
             const fr = data.choices?.[0]?.finish_reason;
             if (fr) upstreamFinishReason = fr;
@@ -4749,6 +4834,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       const finalizeStream = (how, err) => {
         if (finalized) return;
         finalized = true;
+        recordStreamUsage();
         INFLIGHT.delete(rid);
         const ms = Date.now() - streamStartedAt;
         const endedPrematurely = !sawDone;
@@ -4846,6 +4932,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       logStitchedText('REPLY', `[${userName}] reply`, content, rid, userName);
 
       if (google && Number.isFinite(response.data?.usage?.prompt_tokens)) reconcileGoogleTokens(google.hop.model, google.keyIndex, google.hop, google.est, response.data.usage.prompt_tokens, google.at);
+      if (Number.isFinite(response.data?.usage?.prompt_tokens)) recordTokenCalibration(usedProvider, usedModel, estInputTokens || (google && google.est) || 0, response.data.usage.prompt_tokens);
       if (usedProvider === 'amd') {
         const u = response.data?.usage || {};
         const inTok = Number.isFinite(u.prompt_tokens) ? u.prompt_tokens : estimateInputTokens(nimRequest);
@@ -5316,6 +5403,7 @@ app.get('/admin/api/usage', requireAdmin, async (req, res) => {
     googleUsage: googleUsageSnapshot(),
     googleUseLog: googleUseLog.slice(-50).reverse(),
     googleCalibration: Object.fromEntries(Object.entries(googleCalibration).map(([m, c]) => [m, { requests: c.n, estimated: c.est, actual: c.actual, ratio: c.est ? +(c.actual / c.est).toFixed(3) : null }])),
+    tokenCalibration: Object.fromEntries(Object.entries(tokenCalibration).map(([k, c]) => [k, { requests: c.n, estimated: c.est, actual: c.actual, ratio: c.est ? +(c.actual / c.est).toFixed(3) : null, ewmaErr: c.ewmaErr, p95Margin: c.p95Margin }])),
     amdPointsPool: amdPointsSnapshot(),
     amdModelPricing,
     openrouterModelMeta,
