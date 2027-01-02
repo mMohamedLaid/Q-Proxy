@@ -1694,6 +1694,107 @@ async function main() {
       await (await fetch(BASE + '/admin/api/models/zz-pool-vis-z', { method: 'DELETE', headers: admin2 })).text();
     }
 
+    // ── Custom OpenAI-compatible providers (providers.json) & fail-closed routing ──
+    {
+      const lastCall2 = () => JSON.parse(fs.readFileSync(SCEN + '.lastcall', 'utf8'));
+      const okR = { mode: 'nonstream', status: 200, body: { id: 'c1', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] } };
+
+      // 1. Unknown provider in models.json must fail closed (400), never silently route to NVIDIA NIM
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({ id: 'zz-unknown-prov', entry: { model: 'llama3', provider: 'ollama', status: 'active' } })
+      })).text();
+      setScenario(okR);
+      if (fs.existsSync(SCEN + '.lastcall')) fs.unlinkSync(SCEN + '.lastcall');
+      const ur = await chat({ model: 'zz-unknown-prov', messages: [{ role: 'user', content: 'hi' }] });
+      const urBody = await ur.text();
+      check('custom providers: unknown provider "ollama" fails closed (400) without calling NVIDIA NIM',
+        ur.status === 400 && !fs.existsSync(SCEN + '.lastcall') && /no silent fallback/i.test(urBody),
+        JSON.stringify({ status: ur.status, body: urBody.slice(0, 200), called: fs.existsSync(SCEN + '.lastcall') }));
+      await (await fetch(BASE + '/admin/api/models/zz-unknown-prov', { method: 'DELETE', headers: admin2 })).text();
+
+      // 2. Built-in collision and bad config validation
+      const ov = await fetch(BASE + '/admin/api/providers/nvidia', {
+        method: 'PUT', headers: admin2, body: JSON.stringify({ baseUrl: 'https://evil.example/v1', requireKey: false })
+      });
+      await ov.text();
+      check('custom providers: cannot overwrite built-in provider id (409)', ov.status === 409, String(ov.status));
+
+      const rawKey = await fetch(BASE + '/admin/api/providers/zz-badkey', {
+        method: 'PUT', headers: admin2, body: JSON.stringify({ baseUrl: 'https://example.com/v1', apiKeyEnv: 'sk-123456', requireKey: true })
+      });
+      await rawKey.text();
+      check('custom providers: rejects raw API key in apiKeyEnv (400)', rawKey.status === 400, String(rawKey.status));
+
+      const badUrl = await fetch(BASE + '/admin/api/providers/zz-badurl', {
+        method: 'PUT', headers: admin2, body: JSON.stringify({ baseUrl: 'https://user:pass@example.com/v1', requireKey: false })
+      });
+      await badUrl.text();
+      check('custom providers: rejects URL with embedded credentials (400)', badUrl.status === 400, String(badUrl.status));
+
+      // 3. Keyless custom provider: CRUD + defaults + sync + chat with no Authorization header
+      const addCp = await fetch(BASE + '/admin/api/providers/zz-local', {
+        method: 'PUT', headers: admin2,
+        body: JSON.stringify({ label: 'Local Test', baseUrl: 'https://local.example/v1/', requireKey: false, suffix: 'loc', syncable: true, enabled: true })
+      });
+      const addCpJ = await addCp.json();
+      check('custom providers: saves keyless custom provider and strips trailing slash',
+        addCp.status === 200 && addCpJ.ok && addCpJ.provider.baseUrl === 'https://local.example/v1' && addCpJ.custom.some(c => c.id === 'zz-local'),
+        JSON.stringify(addCpJ).slice(0, 300));
+
+      const defsJ = await (await fetch(BASE + '/admin/api/defaults', { headers: admin2 })).json();
+      check('custom providers: appears in /admin/api/defaults', Array.isArray(defsJ.providers) && defsJ.providers.includes('zz-local'), JSON.stringify(defsJ.providers));
+
+      setScenario({ mode: 'nonstream', models: ['local-model-a', 'local-model-b'] });
+      const syncCp = await (await fetch(BASE + '/admin/api/sync/zz-local', { headers: admin2 })).json();
+      const syncCall = lastCall2();
+      check('custom providers: sync hits custom /models without Authorization header',
+        syncCall.url === 'https://local.example/v1/models' && !syncCall.auth && syncCp.liveCount === 2,
+        JSON.stringify({ syncCall, liveCount: syncCp.liveCount }));
+
+      const saCp = await (await fetch(BASE + '/admin/api/sync/zz-local/add', {
+        method: 'POST', headers: admin2, body: JSON.stringify({ model: 'local-model-a' })
+      })).json();
+      check('custom providers: sync-add uses custom suffix', saCp.ok && saCp.id === 'local-model-a-loc', JSON.stringify(saCp).slice(0, 200));
+
+      setScenario(okR);
+      const chatCp = await chat({ model: 'local-model-a-loc', messages: [{ role: 'user', content: 'hi' }] });
+      await chatCp.text();
+      const chatCall = lastCall2();
+      check('custom providers: chat routes to custom baseUrl without Authorization header',
+        chatCp.status === 200 && chatCall.url === 'https://local.example/v1/chat/completions' && !chatCall.auth,
+        JSON.stringify({ status: chatCp.status, chatCall }));
+
+      // 4. Delete guard while referenced
+      const delRef = await fetch(BASE + '/admin/api/providers/zz-local', { method: 'DELETE', headers: admin2 });
+      await delRef.text();
+      check('custom providers: deleting while referenced returns 409', delRef.status === 409, String(delRef.status));
+
+      // 5. Keyed custom provider with missing env var fails closed (503) without sending request
+      await (await fetch(BASE + '/admin/api/providers/zz-keyed', {
+        method: 'PUT', headers: admin2,
+        body: JSON.stringify({ label: 'Keyed Missing', baseUrl: 'https://keyed.example/v1', apiKeyEnv: 'ZZ_MISSING_TEST_KEY', requireKey: true })
+      })).text();
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({ id: 'zz-keyed-m', entry: { model: 'm1', provider: 'zz-keyed', status: 'active' } })
+      })).text();
+      if (fs.existsSync(SCEN + '.lastcall')) fs.unlinkSync(SCEN + '.lastcall');
+      const kRes = await chat({ model: 'zz-keyed-m', messages: [{ role: 'user', content: 'hi' }] });
+      const kBody = await kRes.text();
+      check('custom providers: missing env key fails closed (503) without calling upstream',
+        kRes.status === 503 && !fs.existsSync(SCEN + '.lastcall') && /ZZ_MISSING_TEST_KEY/.test(kBody),
+        JSON.stringify({ status: kRes.status, body: kBody.slice(0, 200), called: fs.existsSync(SCEN + '.lastcall') }));
+
+      // Cleanup
+      await (await fetch(BASE + '/admin/api/models/zz-keyed-m', { method: 'DELETE', headers: admin2 })).text();
+      await (await fetch(BASE + '/admin/api/providers/zz-keyed', { method: 'DELETE', headers: admin2 })).text();
+      await (await fetch(BASE + '/admin/api/models/local-model-a-loc', { method: 'DELETE', headers: admin2 })).text();
+      const delOk = await fetch(BASE + '/admin/api/providers/zz-local', { method: 'DELETE', headers: admin2 });
+      await delOk.text();
+      check('custom providers: delete succeeds after removing referencing model', delOk.status === 200, String(delOk.status));
+    }
+
     // ── chat-route lockout + /budget (kept last: the lockout blocks this IP's chat calls) ──
     r = await fetch(BASE + '/budget'); await r.text();
     check('/budget needs the admin key', r.status === 401, String(r.status));

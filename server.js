@@ -96,7 +96,7 @@ function resolveDataDir() {
 }
 const DATA_DIR = resolveDataDir();
 const DATA_DIR_PERSISTENT = DATA_DIR !== __dirname;
-const DATA_FILES = ['provider-limits.json', 'models.json', 'reasoning-schemas.json', 'defaults.json', 'model-presets.json',
+const DATA_FILES = ['provider-limits.json', 'models.json', 'providers.json', 'reasoning-schemas.json', 'defaults.json', 'model-presets.json',
   'model-cards.json', 'user-names.json', 'user-bundles.json', 'usage-state.json'];
 function dataPath(name) { return path.join(DATA_DIR, name); }
 function seedDataDir() {
@@ -542,8 +542,13 @@ async function refreshLiterouterBalance(force = false) {
 }
 const modelsDevMeta = {}; // { "nvidia|z-ai/glm-5.3-flash": { context, maxOutput, input, output, tools, reasoning, type, desc } }
 const MODELS_DEV_PROVIDER_MAP = { nvidia: 'nvidia', groq: 'groq', google: 'google', openrouter: 'openrouter', amd: 'amd', zai: 'zai' };
+function modelsDevIdForProvider(provider) {
+  if (MODELS_DEV_PROVIDER_MAP[provider]) return MODELS_DEV_PROVIDER_MAP[provider];
+  const cp = CUSTOM_PROVIDERS && Object.prototype.hasOwnProperty.call(CUSTOM_PROVIDERS, provider) ? CUSTOM_PROVIDERS[provider] : null;
+  return (cp && cp.modelsDevId) || null;
+}
 function lookupModelsDev(provider, model) {
-  const p = MODELS_DEV_PROVIDER_MAP[provider];
+  const p = modelsDevIdForProvider(provider);
   if (!p || !model) return null;
   const raw = String(model).trim();
   const clean = provider === 'google' ? raw.replace(/^models\//i, '') : raw;
@@ -589,7 +594,11 @@ async function refreshModelsDevMeta() {
     const r = await axios.get('https://models.dev/api.json', { timeout: 25000 });
     const data = r.data && typeof r.data === 'object' ? r.data : {};
     let loaded = 0;
-    for (const [p] of Object.entries(MODELS_DEV_PROVIDER_MAP)) {
+    const mdTargets = new Set(Object.values(MODELS_DEV_PROVIDER_MAP));
+    for (const cp of Object.values(CUSTOM_PROVIDERS || {})) {
+      if (cp && cp.enabled !== false && cp.modelsDevId) mdTargets.add(cp.modelsDevId);
+    }
+    for (const p of mdTargets) {
       const models = (data[p] && data[p].models) || {};
       for (const [id, row] of Object.entries(models)) {
         if (!row || !id) continue;
@@ -1541,6 +1550,7 @@ const GITHUB_LIMITS_PATH  = process.env.GITHUB_LIMITS_PATH || 'provider-limits.j
 const GITHUB_MODEL_CARDS_PATH = process.env.GITHUB_MODEL_CARDS_PATH || 'model-cards.json';
 const GITHUB_USER_NAMES_PATH = process.env.GITHUB_USER_NAMES_PATH || 'user-names.json';
 const GITHUB_USER_BUNDLES_PATH = process.env.GITHUB_USER_BUNDLES_PATH || 'user-bundles.json';
+const GITHUB_PROVIDERS_PATH = process.env.GITHUB_PROVIDERS_PATH || 'providers.json';
 const GITHUB_SYNC_ENABLED = Boolean(GITHUB_TOKEN && GITHUB_REPO);
 
 function githubHeaders() {
@@ -1613,7 +1623,7 @@ async function syncConfigFromGitHubOnBoot() {
   }
   reloadProviderLimits();   // provider-limits.json is read at load time, i.e. BEFORE this pull
   // These two only exist once someone has chosen a name / made a bundle, so a missing file is normal and not logged.
-  for (const [repoPath, localPath] of [[GITHUB_USER_NAMES_PATH, USER_NAMES_PATH], [GITHUB_USER_BUNDLES_PATH, USER_BUNDLES_PATH], [GITHUB_DEFAULTS_PATH, DEFAULTS_PATH], [GITHUB_MODEL_CARDS_PATH, MODEL_CARDS_PATH]]) {
+  for (const [repoPath, localPath] of [[GITHUB_USER_NAMES_PATH, USER_NAMES_PATH], [GITHUB_USER_BUNDLES_PATH, USER_BUNDLES_PATH], [GITHUB_DEFAULTS_PATH, DEFAULTS_PATH], [GITHUB_MODEL_CARDS_PATH, MODEL_CARDS_PATH], [GITHUB_PROVIDERS_PATH, PROVIDERS_PATH]]) {
     try {
       const remote = await githubFetchFile(repoPath, GITHUB_BRANCH);
       if (remote) { JSON.parse(remote.content); writeFileAtomic(localPath, remote.content); log('INFO', `[github-sync] pulled latest ${repoPath} on boot`); }
@@ -1622,6 +1632,7 @@ async function syncConfigFromGitHubOnBoot() {
     }
   }
   reloadDefaults();   // defaults.json may just have been pulled
+  reloadCustomProviders(); // providers.json may just have been pulled
   MODEL_CARDS = loadModelCards();
 }
 
@@ -1755,6 +1766,138 @@ async function saveDefaults(commitMessage) {
   return githubSyncFile(GITHUB_DEFAULTS_PATH, json, commitMessage || 'Q-Proxy admin: update defaults.json');
 }
 reloadDefaults();
+
+// ============================================================
+// CUSTOM OPENAI-COMPATIBLE PROVIDERS (providers.json)
+// ============================================================
+const PROVIDERS_PATH = dataPath('providers.json');
+const BUILTIN_PROVIDER_IDS = ['nvidia', 'zai', 'google', 'openrouter', 'literouter', 'groq', 'amd', 'crowllm', 'meganova', 'deepseek'];
+const BUILTIN_PROVIDER_SET = new Set(BUILTIN_PROVIDER_IDS);
+const BUILTIN_PROVIDER_META = {
+  nvidia:     { label: 'NVIDIA NIM',       baseUrl: 'https://integrate.api.nvidia.com/v1', apiKeyEnv: 'NIM_API_KEY' },
+  zai:        { label: 'Z.AI',             baseUrl: 'https://api.z.ai/api/paas/v4',        apiKeyEnv: 'ZAI_API_KEY' },
+  google:     { label: 'Google AI Studio', baseUrl: GOOGLE_RELAY_BASE,                     apiKeyEnv: 'GOOGLE_API_KEY' },
+  openrouter: { label: 'OpenRouter',       baseUrl: 'https://openrouter.ai/api/v1',        apiKeyEnv: 'OPENROUTER_API_KEY' },
+  literouter: { label: 'Literouter',       baseUrl: 'https://api.literouter.com/v1',       apiKeyEnv: 'LITEROUTER_API_KEY' },
+  groq:       { label: 'Groq',             baseUrl: 'https://api.groq.com/openai/v1',      apiKeyEnv: 'GROQ_API_KEY' },
+  amd:        { label: 'AMD',              baseUrl: 'https://developer.amd.com.cn/radeon/api/v1', apiKeyEnv: AMD_KEY_ENV_NAME },
+  crowllm:    { label: 'CrowLLM',          baseUrl: 'https://crowllm.com/v1',              apiKeyEnv: 'CROWLLM_API_KEY' },
+  meganova:   { label: 'MegaNova',         baseUrl: 'https://api.meganova.ai/v1',          apiKeyEnv: 'MEGANOVA_API_KEY' },
+  deepseek:   { label: 'DeepSeek',         baseUrl: 'https://api.deepseek.com',            apiKeyEnv: 'DEEPSEEK_API_KEY' },
+};
+let CUSTOM_PROVIDERS = {};
+const CUSTOM_PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const ENV_VAR_NAME_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
+const CUSTOM_SUFFIX_RE = /^[a-z0-9-]{1,16}$/;
+const MODELS_DEV_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function cleanCustomProvider(id, raw) {
+  const problems = [];
+  const cleanId = String(id || '').trim().toLowerCase();
+  if (!CUSTOM_PROVIDER_ID_RE.test(cleanId) || isReservedKey(cleanId)) {
+    problems.push(`provider id "${id}" must match a-z, 0-9, and dashes (max 40 chars)`);
+  } else if (BUILTIN_PROVIDER_SET.has(cleanId)) {
+    problems.push(`provider id "${cleanId}" is reserved by a built-in provider`);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { id: cleanId, value: null, problems: [...problems, 'provider config must be an object'] };
+  }
+  const baseRaw = String(raw.baseUrl || '').trim();
+  let baseUrl = '';
+  if (!baseRaw || baseRaw.length > 300) {
+    problems.push('baseUrl is required (max 300 chars)');
+  } else {
+    try {
+      const u = new URL(baseRaw);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') problems.push('baseUrl must use http:// or https://');
+      else if (u.username || u.password) problems.push('baseUrl must not embed username/password credentials');
+      else baseUrl = baseRaw.replace(/\/+$/, '');
+    } catch (_) {
+      problems.push(`baseUrl "${baseRaw}" is not a valid URL`);
+    }
+  }
+  const apiKeyEnv = String(raw.apiKeyEnv || '').trim();
+  if (apiKeyEnv && !ENV_VAR_NAME_RE.test(apiKeyEnv)) {
+    problems.push('apiKeyEnv must be an environment variable NAME (uppercase A-Z, 0-9, _), never a raw API key');
+  }
+  const requireKey = typeof raw.requireKey === 'boolean' ? raw.requireKey : Boolean(apiKeyEnv);
+  if (requireKey && !apiKeyEnv) {
+    problems.push('apiKeyEnv is required when requireKey is true (uncheck "Require API key" for keyless endpoints)');
+  }
+  const label = String(raw.label || '').trim().slice(0, 60) || cleanId;
+  const suffixRaw = String(raw.suffix || '').trim().toLowerCase();
+  if (suffixRaw && !CUSTOM_SUFFIX_RE.test(suffixRaw)) {
+    problems.push('suffix must be lowercase a-z, 0-9, or dashes (max 16 chars)');
+  }
+  const mdRaw = String(raw.modelsDevId || '').trim().toLowerCase();
+  if (mdRaw && !MODELS_DEV_ID_RE.test(mdRaw)) {
+    problems.push('modelsDevId must be lowercase a-z, 0-9, dot, dash, or underscore');
+  }
+  const syncable = typeof raw.syncable === 'boolean' ? raw.syncable : true;
+  const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : true;
+  const notes = String(raw.notes || '').trim().slice(0, 300);
+  const value = {
+    label,
+    baseUrl,
+    ...(apiKeyEnv ? { apiKeyEnv } : {}),
+    requireKey,
+    ...(suffixRaw ? { suffix: suffixRaw } : {}),
+    ...(mdRaw ? { modelsDevId: mdRaw } : {}),
+    syncable,
+    enabled,
+    ...(notes ? { notes } : {}),
+  };
+  return { id: cleanId, value: problems.length ? null : value, problems };
+}
+function cleanCustomProviders(obj) {
+  const out = {}, problems = [];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { value: out, problems: ['providers.json must be a JSON object'] };
+  for (const [k, v] of Object.entries(obj)) {
+    if (isReservedKey(k)) { problems.push(`ignored reserved key "${k}"`); continue; }
+    const c = cleanCustomProvider(k, v);
+    if (c.problems.length) problems.push(`${k}: ${c.problems.join('; ')}`);
+    else out[c.id] = c.value;
+  }
+  return { value: out, problems };
+}
+function reloadCustomProviders() {
+  try {
+    if (!fs.existsSync(PROVIDERS_PATH)) { CUSTOM_PROVIDERS = {}; return; }
+    const c = cleanCustomProviders(JSON.parse(fs.readFileSync(PROVIDERS_PATH, 'utf8')));
+    CUSTOM_PROVIDERS = c.value;
+    if (c.problems.length) log('WARN', `[providers] ignored invalid entries in providers.json: ${c.problems.join(' | ')}`);
+  } catch (e) {
+    log('WARN', `[providers] providers.json not loaded (${e.message}) — using built-in providers only`);
+    CUSTOM_PROVIDERS = {};
+  }
+}
+async function saveCustomProviders(commitMessage) {
+  const json = JSON.stringify(CUSTOM_PROVIDERS, null, 2) + '\n';
+  writeFileAtomic(PROVIDERS_PATH, json);
+  return githubSyncFile(GITHUB_PROVIDERS_PATH, json, commitMessage || 'Q-Proxy admin: update providers.json');
+}
+function customProviderEntry(provider) {
+  return (provider && typeof provider === 'string' && Object.prototype.hasOwnProperty.call(CUSTOM_PROVIDERS, provider))
+    ? CUSTOM_PROVIDERS[provider] : null;
+}
+function isKnownProvider(provider) {
+  if (!provider || typeof provider !== 'string') return false;
+  if (BUILTIN_PROVIDER_SET.has(provider)) return true;
+  const cp = customProviderEntry(provider);
+  return Boolean(cp && cp.enabled !== false);
+}
+function providerAuthHeaders(key, extra = {}) {
+  return key ? { Authorization: `Bearer ${key}`, ...extra } : { ...extra };
+}
+function unknownProviderError(provider) {
+  const name = provider ? String(provider) : '(missing)';
+  const err = new Error(`Unknown provider "${name}". Add it in Admin -> Providers or providers.json (no silent fallback to NVIDIA NIM).`);
+  err.code = 'UNKNOWN_PROVIDER';
+  err.tag = 'NET_CONFIG';
+  err.response = { status: 400 };
+  return err;
+}
+reloadCustomProviders();
 
 async function saveModelPresets(commitMessage) {
   const json = JSON.stringify(MODEL_PRESETS, null, 2);
@@ -2079,9 +2222,9 @@ async function runCatalogCheck(onlyProvider) {
   for (const provider of syncableProviders()) {
     if (onlyProvider && provider !== onlyProvider) continue;
     try {
-      const { base, key } = getProviderConfigReadOnly(provider);
-      if (!key) { results[provider] = 'no key'; continue; }
-      const r = await axios.get(`${base}/models`, { headers: { Authorization: `Bearer ${key}` }, timeout: 15000 });
+      const { base, key, requireKey } = getProviderConfigReadOnly(provider);
+      if (!key && requireKey !== false) { results[provider] = 'no key'; continue; }
+      const r = await axios.get(`${base}/models`, { headers: providerAuthHeaders(key), timeout: 15000 });
       const canon = provider === 'google' ? normalizeGoogleModelId : (x) => x;
       const live = new Set((r.data?.data || []).map(m => canon(m.id)));
       if (!live.size) { results[provider] = 'empty list — ignored'; continue; }   // an odd/empty answer must never flag everything
@@ -2877,25 +3020,43 @@ function googleUsageSnapshot() {
 // ============================================================
 // PROVIDER CONFIG
 // ============================================================
-function getProviderConfig(provider) {
+function resolveProviderConfig(provider, readOnly) {
   switch (provider) {
-    case 'zai':        return { base: 'https://api.z.ai/api/paas/v4',                key: ZAI_API_KEY };
+    case 'nvidia':     return { base: 'https://integrate.api.nvidia.com/v1',         key: NIM_API_KEY,                                       requireKey: true };
+    case 'zai':        return { base: 'https://api.z.ai/api/paas/v4',                key: ZAI_API_KEY,                                       requireKey: true };
     // google is normally resolved by makeAPICall via pickGoogleKey()
     // (needs the model + hop's rpm/tpm/rpd to pick the right key). This
     // branch is only a fallback for callers without that context.
-    case 'google':     return { base: GOOGLE_RELAY_BASE,                             key: GOOGLE_KEYS[0] };
-    case 'deepseek':   return { base: 'https://api.deepseek.com',                    key: DEEPSEEK_API_KEY };
-    case 'openrouter': return { base: 'https://openrouter.ai/api/v1',                key: getNextOpenRouterKey()?.key };
+    case 'google':     return { base: GOOGLE_RELAY_BASE,                             key: GOOGLE_KEYS[0],                                    requireKey: true };
+    case 'deepseek':   return { base: 'https://api.deepseek.com',                    key: DEEPSEEK_API_KEY,                                  requireKey: true };
+    case 'openrouter': return { base: 'https://openrouter.ai/api/v1',                key: readOnly ? OPENROUTER_KEYS[0] : getNextOpenRouterKey()?.key, requireKey: true };
     // literouter is normally resolved by makeAPICall via pickLiterouterKey()
     // (needs the model + dailyCap to pick the right key). This branch is
     // only a fallback for callers that don't have that context.
-    case 'literouter': return { base: 'https://api.literouter.com/v1',               key: LITEROUTER_KEYS[0] };
-    case 'meganova':   return { base: 'https://api.meganova.ai/v1',                  key: MEGANOVA_API_KEY };
-    case 'groq':       return { base: 'https://api.groq.com/openai/v1',              key: GROQ_API_KEY };
-    case 'amd':        return { base: 'https://developer.amd.com.cn/radeon/api/v1',  key: AMD_API_KEY };
-    case 'crowllm':    return { base: 'https://crowllm.com/v1',                      key: CROWLLM_API_KEY };
-    default:           return { base: 'https://integrate.api.nvidia.com/v1',         key: NIM_API_KEY };
+    case 'literouter': return { base: 'https://api.literouter.com/v1',               key: LITEROUTER_KEYS[0],                                requireKey: true };
+    case 'meganova':   return { base: 'https://api.meganova.ai/v1',                  key: MEGANOVA_API_KEY,                                  requireKey: true };
+    case 'groq':       return { base: 'https://api.groq.com/openai/v1',              key: GROQ_API_KEY,                                      requireKey: true };
+    case 'amd':        return { base: 'https://developer.amd.com.cn/radeon/api/v1',  key: AMD_API_KEY,                                       requireKey: true };
+    case 'crowllm':    return { base: 'https://crowllm.com/v1',                      key: CROWLLM_API_KEY,                                   requireKey: true };
+    default: {
+      const cp = customProviderEntry(provider);
+      if (cp) {
+        if (cp.enabled === false) {
+          const err = new Error(`Provider "${provider}" is disabled in providers.json.`);
+          err.code = 'PROVIDER_DISABLED';
+          err.tag = 'NET_CONFIG';
+          err.response = { status: 503 };
+          throw err;
+        }
+        const key = cp.apiKeyEnv ? cleanEnvKey(process.env[cp.apiKeyEnv]) : undefined;
+        return { base: cp.baseUrl, key, requireKey: cp.requireKey !== false, apiKeyEnv: cp.apiKeyEnv || '', custom: true, label: cp.label || provider };
+      }
+      throw unknownProviderError(provider);
+    }
   }
+}
+function getProviderConfig(provider) {
+  return resolveProviderConfig(provider, false);
 }
 
 // Same base-URL resolution as getProviderConfig, but never advances the
@@ -2904,18 +3065,7 @@ function getProviderConfig(provider) {
 // isn't a real chat completion — otherwise every sync check silently
 // eats into OpenRouter's real 50/day/key budget for nothing.
 function getProviderConfigReadOnly(provider) {
-  switch (provider) {
-    case 'zai':        return { base: 'https://api.z.ai/api/paas/v4',                key: ZAI_API_KEY };
-    case 'google':     return { base: GOOGLE_RELAY_BASE,                             key: GOOGLE_KEYS[0] };
-    case 'deepseek':   return { base: 'https://api.deepseek.com',                    key: DEEPSEEK_API_KEY };
-    case 'openrouter': return { base: 'https://openrouter.ai/api/v1',                key: OPENROUTER_KEYS[0] };
-    case 'literouter': return { base: 'https://api.literouter.com/v1',               key: LITEROUTER_KEYS[0] };
-    case 'meganova':   return { base: 'https://api.meganova.ai/v1',                  key: MEGANOVA_API_KEY };
-    case 'groq':       return { base: 'https://api.groq.com/openai/v1',              key: GROQ_API_KEY };
-    case 'amd':        return { base: 'https://developer.amd.com.cn/radeon/api/v1',  key: AMD_API_KEY };
-    case 'crowllm':    return { base: 'https://crowllm.com/v1',                      key: CROWLLM_API_KEY };
-    default:           return { base: 'https://integrate.api.nvidia.com/v1',         key: NIM_API_KEY };
-  }
+  return resolveProviderConfig(provider, true);
 }
 
 // Groq's own docs (console.groq.com/docs/openai) say an HTTP 400 follows if `messages[].name` is supplied (also logprobs,
@@ -3865,7 +4015,7 @@ async function probeBenchedHop(hop, reqPayload, rid, user) {
   if (Date.now() - rec.lastProbeAt < HOP_BENCH_PROBE_COOLDOWN_MS) return;
   let ep;
   try { ep = getProviderConfigReadOnly(hop.provider); } catch (_) { return; }
-  if (!ep || !ep.base || !ep.key) return;
+  if (!ep || !ep.base || (ep.requireKey !== false && !ep.key)) return;
   const canaryId = rid ? `${rid}-canary` : 'canary';
   const canaryLog = logWith(canaryId, user || null);
   rec.probing = true;
@@ -3900,7 +4050,7 @@ async function probeBenchedHop(hop, reqPayload, rid, user) {
     const kindLabel = isUnlimited ? `shadow canary #${canaryId}` : `canary #${canaryId}`;
     canaryLog('INFO', `[bench] Sending ${kindLabel} to ${hopLabel(hop)} (${isUnlimited ? 'same payload, unlimited' : '1-token probe'})`);
     const r = await axios.post(`${ep.base}/chat/completions`, body, {
-      headers: { Authorization: `Bearer ${ep.key}`, 'Content-Type': 'application/json' },
+      headers: providerAuthHeaders(ep.key, { 'Content-Type': 'application/json' }),
       timeout: timeoutMs,
       signal: ctl.signal
     });
@@ -4181,13 +4331,34 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
         pickedOpenRouterKey = getNextOpenRouterKey(triedKeys);
         if (pickedOpenRouterKey) triedKeys.add(pickedOpenRouterKey.keyIndex);
       }
-      const { base, key } = pickedLiterouterKey
-        ? { base: 'https://api.literouter.com/v1', key: pickedLiterouterKey.key }
-        : pickedGoogleKey
-          ? { base: GOOGLE_RELAY_BASE, key: pickedGoogleKey.key }
-          : pickedOpenRouterKey
-            ? { base: 'https://openrouter.ai/api/v1', key: pickedOpenRouterKey.key }
-            : getProviderConfig(providerConfig.provider);
+      let resolvedEp;
+      try {
+        resolvedEp = pickedLiterouterKey
+          ? { base: 'https://api.literouter.com/v1', key: pickedLiterouterKey.key, requireKey: true }
+          : pickedGoogleKey
+            ? { base: GOOGLE_RELAY_BASE, key: pickedGoogleKey.key, requireKey: true }
+            : pickedOpenRouterKey
+              ? { base: 'https://openrouter.ai/api/v1', key: pickedOpenRouterKey.key, requireKey: true }
+              : getProviderConfig(providerConfig.provider);
+      } catch (cfgErr) {
+        log('WARN', `[${cfgErr.code || 'NET_CONFIG'}] Skipping ${hopLabel(providerConfig)} — ${cfgErr.message}`);
+        attempts.push({ provider: providerConfig.provider, model: providerConfig.model, outcome: 'skipped', reason: cfgErr.code || 'NET_CONFIG', note: cfgErr.message });
+        trackSkip(providerConfig.provider, providerConfig.model, cfgErr.code || 'NET_CONFIG');
+        hopFinalError = cfgErr;
+        skippedThisHop = true;
+        break;
+      }
+      if (resolvedEp.custom && resolvedEp.requireKey !== false && !resolvedEp.key) {
+        const msg = `No API key set for custom provider "${providerConfig.provider}" (env var ${resolvedEp.apiKeyEnv || 'missing'}).`;
+        const noKeyErr = new Error(msg); noKeyErr.code = 'NO_KEY'; noKeyErr.tag = 'AUTH'; noKeyErr.response = { status: 503 };
+        log('WARN', `[NO_KEY] Skipping ${hopLabel(providerConfig)} — ${msg}`);
+        attempts.push({ provider: providerConfig.provider, model: providerConfig.model, outcome: 'skipped', reason: 'NO_KEY', note: msg });
+        trackSkip(providerConfig.provider, providerConfig.model, 'NO_KEY');
+        hopFinalError = noKeyErr;
+        skippedThisHop = true;
+        break;
+      }
+      const { base, key } = resolvedEp;
 
       if (opts.onHop) opts.onHop(providerConfig);
       rpmNoteSent(providerConfig);   // counts the try whether it succeeds or fails
@@ -4211,10 +4382,7 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
           `${base}/chat/completions`,
           body,
           {
-            headers: {
-              'Authorization': `Bearer ${key}`,
-              'Content-Type': 'application/json'
-            },
+            headers: providerAuthHeaders(key, { 'Content-Type': 'application/json' }),
             responseType: stream ? 'stream' : 'json',
             timeout: tw.ms,
             // Aborted when the client hangs up, so a request still waiting in
@@ -5732,7 +5900,7 @@ app.post('/admin/api/pool/exclude', requireAdmin, async (req, res) => {
 // works / paid (needs balance) / gone / key rejected / daily quota used up / rate limited / rejected / error.
 // It does not touch usage counters, cooldowns or warnings, so testing never changes how the proxy behaves.
 // It does use one real request of the provider's quota, and the provider's FIRST key when there are several.
-const TESTABLE_PROVIDERS = new Set(['nvidia', 'zai', 'google', 'openrouter', 'literouter', 'meganova', 'groq', 'amd', 'crowllm', 'deepseek']);
+const TESTABLE_PROVIDERS = { has: isKnownProvider };
 const TEST_VERDICT_LABEL = {
   'works': 'works', 'works-empty': 'works (no text)', 'paid': 'paid — needs balance', 'gone': 'model not found',
   'auth': 'key rejected', 'quota': 'quota / credits used up', 'rate-limited': 'rate limited (alive)',
@@ -5790,13 +5958,16 @@ app.post('/admin/api/test-model/resolve', requireAdmin, (req, res) => {
 // `extraBody` (optional) is merged into the request body - that is how "Test this config" sends a hop's reasoning fields.
 async function runTesterRequest({ provider, model, prompt, maxTokens, extraBody, timeoutMs }) {
   const base = { provider, model };
-  const { base: baseUrl, key } = getProviderConfigReadOnly(provider);
-  if (!key) return { ...base, ok: false, verdict: 'no-key', label: TEST_VERDICT_LABEL['no-key'], message: `No API key is set for ${provider} on the server.` };
+  let ep;
+  try { ep = getProviderConfigReadOnly(provider); }
+  catch (e) { return { ...base, ok: false, verdict: 'error', label: TEST_VERDICT_LABEL.error, message: e.message }; }
+  const { base: baseUrl, key, requireKey } = ep;
+  if (!key && requireKey !== false) return { ...base, ok: false, verdict: 'no-key', label: TEST_VERDICT_LABEL['no-key'], message: `No API key is set for ${provider}${ep.apiKeyEnv ? ` (${ep.apiKeyEnv})` : ''} on the server.` };
   const t0 = Date.now();
   try {
     const r = await axios.post(`${baseUrl}/chat/completions`,
       { model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, stream: false, ...(extraBody || {}) },
-      { headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' }, timeout: timeoutMs || 45000 });
+      { headers: providerAuthHeaders(key, { 'Content-Type': 'application/json' }), timeout: timeoutMs || 45000 });
     const choice = r.data?.choices?.[0] || {};
     const m = choice.message || {};
     const content = typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? m.content.map(part => part?.text || '').join('') : '');
@@ -6034,7 +6205,7 @@ app.post('/admin/api/stop-request', requireAdmin, (req, res) => {
 
 // Admin → Defaults. GET gives the built-in values, your saved ones and what each provider ends up with.
 function defaultsPayload() {
-  const names = new Set(['nvidia', 'google', 'openrouter', 'literouter', 'zai', 'groq', 'amd', 'meganova', 'crowllm', 'deepseek']);
+  const names = new Set([...BUILTIN_PROVIDER_IDS, ...Object.keys(CUSTOM_PROVIDERS || {})]);
   for (const entry of Object.values(MODEL_MAPPING || {})) { try { for (const h of flattenEntry(entry)) if (h.provider) names.add(h.provider); } catch (_) { /* skip */ } }
   for (const k of Object.keys(USER_DEFAULTS.providers)) if (k !== '*') names.add(k);
   for (const k of Object.keys(BUILTIN_DEFAULTS.providers)) if (k !== '*') names.add(k);
@@ -6046,6 +6217,72 @@ function defaultsPayload() {
   const effGlobal = {}; for (const k of Object.keys(DEFAULT_GLOBAL_FIELDS)) effGlobal[k] = globalDefault(k);
   return { saved: USER_DEFAULTS, builtin: BUILTIN_DEFAULTS, effective: { providers: effective, global: effGlobal }, providers: [...names].sort() };
 }
+function providersPayload() {
+  const counts = {};
+  for (const entry of Object.values(MODEL_MAPPING || {})) {
+    let h = entry, d = 0;
+    while (h && d++ < 50) { if (h.provider) counts[h.provider] = (counts[h.provider] || 0) + 1; h = h.fallback; }
+  }
+  const builtin = BUILTIN_PROVIDER_IDS.map(id => {
+    const m = BUILTIN_PROVIDER_META[id];
+    let hasKey = false;
+    try { hasKey = Boolean(getProviderConfigReadOnly(id).key); } catch (_) {}
+    return { id, type: 'builtin', label: m.label, baseUrl: m.baseUrl, apiKeyEnv: m.apiKeyEnv, hasKey, requireKey: true, syncable: isProviderSyncable(id), enabled: true, modelCount: counts[id] || 0, modelsDevId: MODELS_DEV_PROVIDER_MAP[id] || '' };
+  });
+  const custom = Object.entries(CUSTOM_PROVIDERS || {}).sort((a, b) => a[0].localeCompare(b[0])).map(([id, cp]) => {
+    const key = cp.apiKeyEnv ? cleanEnvKey(process.env[cp.apiKeyEnv]) : undefined;
+    return { id, type: 'custom', label: cp.label || id, baseUrl: cp.baseUrl, apiKeyEnv: cp.apiKeyEnv || '', hasKey: Boolean(key), requireKey: cp.requireKey !== false, suffix: cp.suffix || '', modelsDevId: cp.modelsDevId || '', syncable: cp.syncable !== false, enabled: cp.enabled !== false, notes: cp.notes || '', modelCount: counts[id] || 0 };
+  });
+  const labels = {};
+  for (const p of builtin) labels[p.id] = p.label;
+  for (const p of custom) labels[p.id] = p.label;
+  return { builtin, custom, labels, syncable: syncableProviders(), testable: [...BUILTIN_PROVIDER_IDS, ...custom.filter(c => c.enabled).map(c => c.id)], persistent: DATA_DIR_PERSISTENT, githubSyncEnabled: GITHUB_SYNC_ENABLED };
+}
+app.get('/admin/api/providers', requireAdmin, (req, res) => res.json(providersPayload()));
+app.put('/admin/api/providers/:id', requireAdmin, async (req, res) => {
+  const c = cleanCustomProvider(req.params.id, req.body);
+  if (c.problems.length) {
+    const code = BUILTIN_PROVIDER_SET.has(c.id) ? 409 : 400;
+    return res.status(code).json({ error: { message: c.problems.join('; '), type: code === 409 ? 'conflict_error' : 'invalid_request_error', code } });
+  }
+  const prev = CUSTOM_PROVIDERS[c.id];
+  CUSTOM_PROVIDERS[c.id] = c.value;
+  let sync;
+  try {
+    sync = await saveCustomProviders(`Q-Proxy admin: save custom provider "${c.id}"`);
+  } catch (e) {
+    if (prev) CUSTOM_PROVIDERS[c.id] = prev; else delete CUSTOM_PROVIDERS[c.id];
+    return res.status(500).json({ error: { message: `Failed to save providers.json: ${e.message}`, type: 'server_error', code: 500 } });
+  }
+  if (c.value.modelsDevId && (!prev || prev.modelsDevId !== c.value.modelsDevId)) {
+    refreshModelsDevMeta().catch(() => {});
+  }
+  log('INFO', `[admin] custom provider "${c.id}" saved (${c.value.baseUrl})${sync.ok ? ' (synced to GitHub)' : ''}`);
+  res.json({ ok: true, id: c.id, provider: c.value, ...providersPayload(), githubSync: sync });
+});
+app.delete('/admin/api/providers/:id', requireAdmin, async (req, res) => {
+  const id = String(req.params.id || '').trim().toLowerCase();
+  if (BUILTIN_PROVIDER_SET.has(id)) return res.status(400).json({ error: { message: `Cannot delete built-in provider "${id}".`, type: 'invalid_request_error', code: 400 } });
+  if (!customProviderEntry(id)) return res.status(404).json({ error: { message: `Custom provider "${id}" not found.`, type: 'not_found_error', code: 404 } });
+  const refs = [];
+  forEachHop((mid, hop) => { if (hop.provider === id) refs.push(mid); });
+  const uniqueRefs = [...new Set(refs)];
+  if (uniqueRefs.length && req.query.force !== '1') {
+    return res.status(409).json({ error: { message: `Provider "${id}" is still used by ${uniqueRefs.length} model(s): ${uniqueRefs.slice(0, 6).join(', ')}. Pass ?force=1 to delete anyway.`, type: 'conflict_error', code: 409 }, usedBy: uniqueRefs });
+  }
+  const prev = CUSTOM_PROVIDERS[id];
+  delete CUSTOM_PROVIDERS[id];
+  let sync;
+  try {
+    sync = await saveCustomProviders(`Q-Proxy admin: remove custom provider "${id}"`);
+  } catch (e) {
+    CUSTOM_PROVIDERS[id] = prev;
+    return res.status(500).json({ error: { message: `Failed to save providers.json: ${e.message}`, type: 'server_error', code: 500 } });
+  }
+  log('INFO', `[admin] custom provider "${id}" removed${sync.ok ? ' (synced to GitHub)' : ''}`);
+  res.json({ ok: true, id, ...providersPayload(), githubSync: sync });
+});
+
 app.get('/admin/api/defaults', requireAdmin, (req, res) => res.json(defaultsPayload()));
 app.put('/admin/api/defaults', requireAdmin, async (req, res) => {
   try {
@@ -6498,12 +6735,19 @@ app.delete('/admin/api/presets/:key', requireAdmin, async (req, res) => {
 // ============================================================
 // Default-allow: every known/configured provider is syncable unless listed here.
 const UNSYNCABLE_PROVIDERS = new Set();
-const ALL_KNOWN_PROVIDERS = ['nvidia', 'zai', 'google', 'openrouter', 'literouter', 'groq', 'amd', 'crowllm', 'meganova', 'deepseek'];
-const ALL_KNOWN_PROVIDERS_SET = new Set(ALL_KNOWN_PROVIDERS);
-const isProviderSyncable = (p) => Boolean(p) && !isReservedKey(p) && !UNSYNCABLE_PROVIDERS.has(p) && (ALL_KNOWN_PROVIDERS_SET.has(p) || Object.values(MODEL_MAPPING || {}).some(e => { let h = e, d = 0; while (h && d++ < 50) { if (h.provider === p) return true; h = h.fallback; } return false; }));
+const ALL_KNOWN_PROVIDERS = BUILTIN_PROVIDER_IDS;
+const ALL_KNOWN_PROVIDERS_SET = BUILTIN_PROVIDER_SET;
+const isProviderSyncable = (p) => {
+  if (!p || typeof p !== 'string' || isReservedKey(p) || UNSYNCABLE_PROVIDERS.has(p)) return false;
+  if (BUILTIN_PROVIDER_SET.has(p)) return true;
+  const cp = customProviderEntry(p);
+  return Boolean(cp && cp.enabled !== false && cp.syncable !== false);
+};
 function syncableProviders() {
-  const all = new Set(ALL_KNOWN_PROVIDERS);
-  for (const entry of Object.values(MODEL_MAPPING || {})) { let h = entry, d = 0; while (h && d++ < 50) { if (h.provider) all.add(h.provider); h = h.fallback; } }
+  const all = new Set(BUILTIN_PROVIDER_IDS);
+  for (const [id, cp] of Object.entries(CUSTOM_PROVIDERS || {})) {
+    if (cp && cp.enabled !== false && cp.syncable !== false) all.add(id);
+  }
   return [...all].filter(isProviderSyncable);
 }
 
@@ -7048,7 +7292,7 @@ function buildSuggestedModelId(provider, model) {
     .replace(/[^a-z0-9.-]+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '') || 'new-model';
-  const suffix = PROVIDER_SUFFIX[provider] || provider;
+  const suffix = PROVIDER_SUFFIX[provider] || customProviderEntry(provider)?.suffix || provider;
   const seed = `${base}-${suffix}`;
   let candidate = seed;
   let i = 2;
@@ -7123,9 +7367,12 @@ function classifyOpenRouterModel(m) {
 // (next_page_token / nextPageToken / has_more), accepts {data:[…]}, {models:[…]} or a bare array, retries once on a network
 // error / 429 / 5xx, and never throws — it always says what happened.
 async function fetchProviderCatalog(provider) {
-  const { base, key } = getProviderConfigReadOnly(provider);
+  let ep;
+  try { ep = getProviderConfigReadOnly(provider); }
+  catch (e) { return { ok: false, status: null, url: '', items: [], pages: 0, message: e.message }; }
+  const { base, key, requireKey } = ep;
   const url = `${base}/models`;
-  if (!key) return { ok: false, status: null, url, items: [], pages: 0, message: `No API key is set on the server for ${provider}.`, noKey: true };
+  if (!key && requireKey !== false) return { ok: false, status: null, url, items: [], pages: 0, message: `No API key is set on the server for ${provider}${ep.apiKeyEnv ? ` (${ep.apiKeyEnv})` : ''}.`, noKey: true };
   const listOf = (d) => Array.isArray(d) ? d : Array.isArray(d?.data) ? d.data : Array.isArray(d?.models) ? d.models : null;
   let items = [], first = null, pages = 0, status = null, token = null, lastId = null;
   for (let page = 0; page < 20; page++) {
@@ -7134,7 +7381,7 @@ async function fetchProviderCatalog(provider) {
     else if (lastId) params.after = lastId;
     let r = null, lastErr = null;
     for (let attempt = 0; attempt < 2 && !r; attempt++) {
-      try { r = await axios.get(url, { headers: { Authorization: `Bearer ${key}` }, params, timeout: 15000 }); }
+      try { r = await axios.get(url, { headers: providerAuthHeaders(key), params, timeout: 15000 }); }
       catch (err) {
         lastErr = err;
         const st = err.response?.status;
@@ -7182,9 +7429,14 @@ const SYNC_KEY_HINT = { nvidia: 'YOUR_NVIDIA_KEY', zai: 'YOUR_ZAI_API_KEY', goog
 app.get('/admin/api/sync/:provider/raw', requireAdmin, async (req, res) => {
   const provider = req.params.provider;
   if (!isProviderSyncable(provider)) return res.status(400).json({ error: { message: `No live catalog check for "${provider}".`, type: 'invalid_request_error', code: 400 } });
-  const { base, key } = getProviderConfigReadOnly(provider);
+  const ep = getProviderConfigReadOnly(provider);
+  const { base, key, requireKey } = ep;
   const url = `${base}/models`;
-  const meta = { provider, method: 'GET', url, hasKey: !!key, curl: `curl -s -H "Authorization: Bearer ${SYNC_KEY_HINT[provider] || 'YOUR_KEY'}" ${url}` };
+  const keyHint = SYNC_KEY_HINT[provider] || (ep.apiKeyEnv ? `YOUR_${ep.apiKeyEnv}` : 'YOUR_KEY');
+  const curl = (!key && requireKey === false && !ep.apiKeyEnv)
+    ? `curl -s ${url}`
+    : `curl -s -H "Authorization: Bearer ${keyHint}" ${url}`;
+  const meta = { provider, method: 'GET', url, hasKey: Boolean(key) || requireKey === false, requireKey: requireKey !== false, curl };
   if (req.query.send !== '1') return res.json(meta);
   const t0 = Date.now();
   const pack = (data) => {
@@ -7210,9 +7462,10 @@ function syncFailMessage(provider, e) {
   const st = e.response?.status;
   let msg = `Couldn't reach ${provider}'s /models: ${st || ''} ${e.message}`;
   if (st === 401 || st === 403) {
-    const { key } = getProviderConfigReadOnly(provider);
-    const k = String(key || '');
-    msg += ` — ${provider} answered but refused the key (the server sent ${k ? `a ${k.length}-character key starting "${k.slice(0, 4)}"` : 'no key'}). Check the key's environment variable on your host (Railway/Render): it must be the bare key (no quotes, no "Bearer ", no spaces or line break), not revoked, and from the same account.`;
+    let ep = {};
+    try { ep = getProviderConfigReadOnly(provider); } catch (_) {}
+    const k = String(ep.key || '');
+    msg += ` — ${provider} answered but refused the key (the server sent ${k ? `a ${k.length}-character key starting "${k.slice(0, 4)}"` : 'no key'}). Check ${ep.apiKeyEnv || "the key's environment variable"} on your host (Railway/Render): it must be the bare key (no quotes, no "Bearer ", no spaces or line break), not revoked, and from the same account.`;
     if (provider === 'groq' && k && !k.startsWith('gsk_')) msg += ' Groq keys start with "gsk_", this one does not.';
   }
   return msg;

@@ -1207,6 +1207,17 @@
     </div>
   </section>
 
+  <section class="admin-only" id="providers-section" data-collapse="providers" data-collapsed-default="1">
+    <div class="section-head"><h2>Providers</h2><span class="count" id="providers-admin-count"></span></div>
+    <div class="acct-hint" style="margin-bottom:8px;">Register any OpenAI-compatible provider (self-hosted, tunneled, or a new API host) without editing <code>server.js</code>. Unknown provider names <b>fail closed</b> instead of falling back to NVIDIA NIM. Put an <b>env var name</b> (e.g. <code>MY_HOST_KEY</code>) in <code>apiKeyEnv</code> — never a raw API key.</div>
+    <div id="providers-admin-body"></div>
+    <div class="row mt8" style="gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn-secondary" id="provider-new-btn">+ Add custom provider</button>
+      <span class="sync-result-note" id="providers-admin-status"></span>
+    </div>
+    <div id="provider-editor" hidden style="margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);"></div>
+  </section>
+
   <section class="admin-only" id="defaults-section" data-collapse="defaults" data-collapsed-default="1">
     <div class="section-head"><h2>Defaults</h2><span class="count">used when a hop's own field is blank</span></div>
     <div class="acct-hint" style="margin-bottom:8px;">Blank = keep the built-in value (shown in grey). A value on a single hop always wins. The <b>first row</b> (<code>*</code>) applies to any provider that has no row of its own, including ones you add later. To switch a provider's requests/min cap off, set it above the "huge" requests/min value. <b>Note:</b> Railway hard-closes requests at 15 min (and 5 min idle without keep-alive pings).</div>
@@ -1248,8 +1259,11 @@
   const $ = (sel, root) => (root || document).querySelector(sel);
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
-  const PROVIDER_LABELS = { nvidia: 'NVIDIA NIM', zai: 'Z.AI', google: 'Google AI Studio', openrouter: 'OpenRouter', literouter: 'Literouter', meganova: 'MegaNova', groq: 'Groq', amd: 'AMD', crowllm: 'CrowLLM', deepseek: 'DeepSeek' };
+  const BUILTIN_PROVIDER_LABELS = { nvidia: 'NVIDIA NIM', zai: 'Z.AI', google: 'Google AI Studio', openrouter: 'OpenRouter', literouter: 'Literouter', meganova: 'MegaNova', groq: 'Groq', amd: 'AMD', crowllm: 'CrowLLM', deepseek: 'DeepSeek' };
+  const PROVIDER_LABELS = { ...BUILTIN_PROVIDER_LABELS };
   const UNSYNCABLE = new Set(); // default-allow: only list providers with no /models endpoint
+  let providersAdminData = null;
+  let editingCustomProviderId = null;
 
   // ---------- provider badges ----------
   // A small letter badge per provider on a muted tint picked from the provider's position in PROVIDER_LABELS (never a brand colour).
@@ -5569,7 +5583,7 @@
         <div class="form-grid">
           ${cloneRow}
           <div class="field"><label>Model slug</label><input type="text" data-f="model" data-idx="${i}" value="${escapeHtml(h.model)}" placeholder="e.g. z-ai/glm4.7"></div>
-          <div class="field"><label>Provider</label><select data-f="provider" data-idx="${i}">${Object.keys(PROVIDER_LABELS).map(p => `<option value="${p}" ${h.provider === p ? 'selected' : ''}>${PROVIDER_LABELS[p]}</option>`).join('')}</select></div>
+          <div class="field"><label>Provider</label><select data-f="provider" data-idx="${i}">${Object.keys(PROVIDER_LABELS).concat(h.provider && !PROVIDER_LABELS[h.provider] ? [h.provider] : []).map(p => `<option value="${escapeHtml(p)}" ${h.provider === p ? 'selected' : ''}>${escapeHtml(PROVIDER_LABELS[p] || `${p} (unknown)`)}</option>`).join('')}</select></div>
           ${h._testOpen ? `<div class="field" style="grid-column:1 / -1;"><label>Reasoning schema</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select><div style="font-size:10.5px;color:var(--text-faint);margin-top:3px;">Choose how this model expects reasoning parameters to be sent, or use ⚙ Setup above to detect it from an example instead. The controls below are generated from that schema.</div></div>` : ''}
           ${h._testOpen ? renderTestArea(h, i) : `${renderReasoningNormal(h, i)}
           ${renderCfgTest(h, i)}`}
@@ -6313,13 +6327,165 @@
     } catch (e) { st.textContent = '⚠ ' + (e.message || e); }
   }
 
+  function refreshTesterProviders() {
+    const sel = $('#tester-provider');
+    if (!sel) return;
+    const prev = sel.value;
+    const ids = Object.keys(PROVIDER_LABELS).filter(id => {
+      const cp = providersAdminData && Array.isArray(providersAdminData.custom) ? providersAdminData.custom.find(c => c.id === id) : null;
+      return !cp || cp.enabled !== false;
+    });
+    sel.innerHTML = ids.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(PROVIDER_LABELS[k] || k)}</option>`).join('');
+    if (prev && ids.includes(prev)) sel.value = prev;
+  }
+  function applyCustomProvidersMeta(data) {
+    providersAdminData = data || null;
+    for (const k of Object.keys(PROVIDER_LABELS)) delete PROVIDER_LABELS[k];
+    Object.assign(PROVIDER_LABELS, BUILTIN_PROVIDER_LABELS);
+    UNSYNCABLE.clear();
+    if (data && Array.isArray(data.custom)) {
+      for (const cp of data.custom) {
+        PROVIDER_LABELS[cp.id] = cp.label || cp.id;
+        if (cp.syncable === false || cp.enabled === false) UNSYNCABLE.add(cp.id);
+      }
+    }
+    refreshTesterProviders();
+  }
+  function renderProviderEditor(editObj) {
+    const box = $('#provider-editor');
+    if (!box) return;
+    if (!editObj) { box.hidden = true; box.innerHTML = ''; editingCustomProviderId = null; return; }
+    const isNew = !editObj._existing;
+    editingCustomProviderId = isNew ? null : editObj.id;
+    box.hidden = false;
+    box.innerHTML = `
+      <div class="form-grid">
+        <div class="field"><label>Provider ID (slug)</label><input type="text" id="pe-id" value="${escapeHtml(editObj.id || '')}" placeholder="e.g. ollama-tunnel or featherless" ${isNew ? '' : 'readonly'}></div>
+        <div class="field"><label>Display label</label><input type="text" id="pe-label" value="${escapeHtml(editObj.label || '')}" placeholder="e.g. Local Tunnel"></div>
+        <div class="field" style="grid-column:1 / -1;"><label>Base URL (OpenAI-compatible, without trailing /chat/completions)</label><input type="text" id="pe-base" value="${escapeHtml(editObj.baseUrl || '')}" placeholder="https://api.example.com/v1"></div>
+        <div class="field"><label>API key env var NAME (optional)</label><input type="text" id="pe-env" value="${escapeHtml(editObj.apiKeyEnv || '')}" placeholder="e.g. MY_PROVIDER_API_KEY"></div>
+        <div class="field"><label class="check-label" style="margin-top:20px;"><input type="checkbox" id="pe-reqkey" ${editObj.requireKey !== false ? 'checked' : ''}> Require API key</label></div>
+        <div class="field"><label>Suggested ID suffix (opt.)</label><input type="text" id="pe-suffix" value="${escapeHtml(editObj.suffix || '')}" placeholder="defaults to provider id"></div>
+        <div class="field"><label>models.dev provider slug (opt.)</label><input type="text" id="pe-md" value="${escapeHtml(editObj.modelsDevId || '')}" placeholder="e.g. fireworks-ai"></div>
+        <div class="field"><label class="check-label" style="margin-top:6px;"><input type="checkbox" id="pe-sync" ${editObj.syncable !== false ? 'checked' : ''}> Supports GET /models catalog sync</label></div>
+        <div class="field"><label class="check-label" style="margin-top:6px;"><input type="checkbox" id="pe-enabled" ${editObj.enabled !== false ? 'checked' : ''}> Enabled</label></div>
+        <div class="field" style="grid-column:1 / -1;"><label>Notes (opt.)</label><input type="text" id="pe-notes" value="${escapeHtml(editObj.notes || '')}" placeholder="e.g. self-hosted endpoint, tunneled via ..."></div>
+      </div>
+      <div class="row mt8" style="gap:8px;">
+        <button type="button" class="btn-primary" id="pe-save">Save provider</button>
+        <button type="button" class="btn-secondary" id="pe-cancel">Cancel</button>
+        <span class="sync-result-note" id="pe-status"></span>
+      </div>`;
+    $('#pe-cancel').addEventListener('click', () => renderProviderEditor(null));
+    $('#pe-save').addEventListener('click', async () => {
+      const id = ($('#pe-id').value || '').trim().toLowerCase();
+      const apiKeyEnv = ($('#pe-env').value || '').trim();
+      const reqKey = $('#pe-reqkey').checked;
+      const st = $('#pe-status');
+      if (!id) { st.textContent = '⚠ Enter a provider ID.'; return; }
+      st.textContent = 'Saving…';
+      try {
+        const r = await api('/admin/api/providers/' + encodeURIComponent(id), {
+          method: 'PUT',
+          body: {
+            label: ($('#pe-label').value || '').trim(),
+            baseUrl: ($('#pe-base').value || '').trim(),
+            apiKeyEnv,
+            requireKey: reqKey,
+            suffix: ($('#pe-suffix').value || '').trim(),
+            modelsDevId: ($('#pe-md').value || '').trim(),
+            syncable: $('#pe-sync').checked,
+            enabled: $('#pe-enabled').checked,
+            notes: ($('#pe-notes').value || '').trim(),
+          },
+        });
+        applyCustomProvidersMeta(r);
+        renderProvidersAdmin();
+        renderFilterControls(currentModels);
+        renderProviders(currentModels, buildUsageIndex(lastUsageList));
+        loadDefaults();
+        renderProviderEditor(null);
+        $('#providers-admin-status').textContent = `Saved "${id}"` + (r.githubSync && r.githubSync.ok ? ' — synced to GitHub.' : r.githubSync && r.githubSync.skipped ? (r.githubSync.persistent ? ' — saved to persistent disk.' : ' — saved locally.') : ' — saved locally (GitHub sync failed).');
+      } catch (e) {
+        st.textContent = '⚠ ' + (e.message || e);
+      }
+    });
+  }
+  function renderProvidersAdmin() {
+    const body = $('#providers-admin-body');
+    const countEl = $('#providers-admin-count');
+    if (!body || !providersAdminData) return;
+    const builtin = providersAdminData.builtin || [];
+    const custom = providersAdminData.custom || [];
+    if (countEl) countEl.textContent = `${builtin.length} built-in · ${custom.length} custom`;
+    const keyPill = (p) => {
+      if (!p.requireKey && !p.apiKeyEnv) return '<span class="badge active">no key needed</span>';
+      if (p.hasKey) return `<span class="badge active">${escapeHtml(p.apiKeyEnv || 'key')} set</span>`;
+      return `<span class="badge warn" title="Set this environment variable on the server">${escapeHtml(p.apiKeyEnv || 'key')} missing</span>`;
+    };
+    const customRows = custom.length
+      ? custom.map(p => `<tr>
+          <td><b>${escapeHtml(p.label)}</b><br><code style="font-size:11px;">${escapeHtml(p.id)}</code>${p.enabled ? '' : ' <span class="badge deprecated">disabled</span>'}${p.syncable ? '' : ' <span class="badge">no /models</span>'}</td>
+          <td><code style="font-size:11px;">${escapeHtml(p.baseUrl)}</code>${p.notes ? `<div style="font-size:11px;color:var(--text-faint);margin-top:2px;">${escapeHtml(p.notes)}</div>` : ''}</td>
+          <td>${keyPill(p)}</td>
+          <td>${p.modelCount || 0}</td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-edit="${escapeHtml(p.id)}">Edit</button>
+            <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-del="${escapeHtml(p.id)}">Remove</button>
+          </td>
+        </tr>`).join('')
+      : `<tr><td colspan="5" class="empty-note">No custom providers yet. Click "+ Add custom provider" to register any OpenAI-compatible host.</td></tr>`;
+    const builtinRows = builtin.map(p => `<tr>
+      <td><b>${escapeHtml(p.label)}</b><br><code style="font-size:11px;">${escapeHtml(p.id)}</code></td>
+      <td><code style="font-size:11px;">${escapeHtml(p.baseUrl)}</code></td>
+      <td>${keyPill(p)}</td>
+      <td>${p.modelCount || 0}</td>
+      <td><span class="badge">built-in</span></td>
+    </tr>`).join('');
+    body.innerHTML = `
+      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Custom OpenAI-compatible providers</div>
+      <div style="overflow-x:auto;"><table class="usage-table"><thead><tr><th>Provider</th><th>Base URL</th><th>Auth env</th><th>Hops</th><th></th></tr></thead><tbody>${customRows}</tbody></table></div>
+      <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:12px;color:var(--text-faint);">Built-in providers (${builtin.length})</summary>
+        <div style="overflow-x:auto;margin-top:6px;"><table class="usage-table"><thead><tr><th>Provider</th><th>Base URL</th><th>Auth env</th><th>Hops</th><th></th></tr></thead><tbody>${builtinRows}</tbody></table></div>
+      </details>`;
+    $$('[data-cp-edit]', body).forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-cp-edit');
+      const found = custom.find(c => c.id === id);
+      if (found) renderProviderEditor({ ...found, _existing: true });
+    }));
+    $$('[data-cp-del]', body).forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-cp-del');
+      const st = $('#providers-admin-status');
+      st.textContent = `Removing "${id}"…`;
+      try {
+        const r = await api('/admin/api/providers/' + encodeURIComponent(id), { method: 'DELETE' });
+        applyCustomProvidersMeta(r);
+        renderProvidersAdmin();
+        renderFilterControls(currentModels);
+        renderProviders(currentModels, buildUsageIndex(lastUsageList));
+        loadDefaults();
+        st.textContent = `Removed "${id}".`;
+      } catch (e) {
+        st.textContent = '⚠ ' + (e.message || e);
+      }
+    }));
+    const newBtn = $('#provider-new-btn');
+    if (newBtn && !newBtn._bound) {
+      newBtn._bound = true;
+      newBtn.addEventListener('click', () => renderProviderEditor({ id: '', label: '', baseUrl: '', apiKeyEnv: '', requireKey: false, suffix: '', modelsDevId: '', syncable: true, enabled: true, notes: '' }));
+    }
+  }
+
   async function loadAll() {
     if (USER_MODE) return loadAllUser();
-    const [modelsRes, usageRes, profileRes, githubRes, presetsRes, warnRes, logosRes] = await Promise.all([
+    const [modelsRes, usageRes, profileRes, githubRes, presetsRes, warnRes, logosRes, provsRes] = await Promise.all([
       api('/admin/api/models'), api('/admin/api/usage'), api('/admin/api/reasoning-schemas'), api('/admin/api/github-status'), api('/admin/api/presets'),
       api('/admin/api/warnings').catch(() => ({ hops: [], catalogCheckedAt: {} })),
-      api('/admin/api/logos').catch(() => ({ logos: {} }))   // optional: letter badges are used when there are no logo files
+      api('/admin/api/logos').catch(() => ({ logos: {} })),   // optional: letter badges are used when there are no logo files
+      api('/admin/api/providers').catch(() => null)
     ]);
+    applyCustomProvidersMeta(provsRes);
+    renderProvidersAdmin();
     providerLogos = (logosRes && logosRes.logos) || {};
     lastModelCards = ((await api('/admin/api/model-cards').catch(() => ({ cards: {} }))).cards) || {};
     currentModels = modelsRes.models;
