@@ -2543,11 +2543,76 @@ function nextGoogleResetAt() {
 // timestamp per provider so the client just ticks down to a fixed
 // instant instead of re-deriving timezone/DST math itself.
 function providerResetInfo() {
+  const rbCfg = (USER_DEFAULTS && USER_DEFAULTS.global && USER_DEFAULTS.global.resetBump) || {};
+  const rbEnabled = rbCfg.enabled !== false;
+  const now = new Date();
+  const buildGo = (provider) => {
+    if (!rbEnabled) return { enabled: false };
+    const eff = effectiveResetAtForProvider(provider, now, rbCfg);
+    if (!eff) return null;
+    const minLeftNow = Math.max(0, awakeMinutesLeft(now, eff, rbCfg));
+    const pack = (q, extra = {}) => {
+      const w = resetBumpWindowFor(q, rbCfg);
+      const goAt = subtractAwakeMinutes(eff, w.windowMin, rbCfg);
+      const isGoNow = minLeftNow <= w.windowMin;
+      return {
+        enabled: true,
+        isGoNow,
+        goAt: goAt.toISOString(),
+        effectiveResetAt: eff.toISOString(),
+        windowMin: Math.round(w.windowMin),
+        awakeMinLeft: Math.round(minLeftNow),
+        remaining: typeof q.remaining === 'number' ? +q.remaining.toFixed(q.remaining < 10 && !Number.isInteger(q.remaining) ? 2 : 0) : q.remaining,
+        cap: q.cap,
+        why: w.why,
+        ...extra,
+      };
+    };
+    if (provider === 'openrouter') {
+      const q = hopDailyQuotaStats({ provider: 'openrouter', poolType: 'renewable' });
+      if (!q || q.cap <= 0 || q.remaining <= 0) return null;
+      return pack(q, { scope: 'account' });
+    }
+    if (provider === 'amd') {
+      if (!AMD_API_KEY) return null;
+      const slot = creditPoolUsage('amd', AMD_KEY_ENV_NAME, AMD_RESET_UTC_HOUR, AMD_DAILY_BASE_CAP);
+      const q = { remaining: Math.max(0, AMD_DAILY_BASE_CAP - (Number(slot.used) || 0)), cap: AMD_DAILY_BASE_CAP, rpm: AMD_BASE_RPM };
+      if (q.remaining <= 0) return null;
+      return pack(q, { scope: 'account', unit: 'pt' });
+    }
+    // Per-model daily providers (Google, Literouter): pick the earliest eligible non-paceable/non-disposable model.
+    const seen = new Set();
+    const candidates = [];
+    for (const [id, entry] of Object.entries(MODEL_MAPPING || {})) {
+      let cur = entry, d = 0;
+      while (cur && d++ < 50) {
+        if (cur.provider === provider && (!cur.status || cur.status === 'active')) {
+          const k = poolKeyOf(cur);
+          if (!seen.has(k)) {
+            seen.add(k);
+            const q = hopDailyQuotaStats(cur);
+            if (isResetBumpEligible(cur, q)) {
+              const w = resetBumpWindowFor(q, rbCfg);
+              const goAt = subtractAwakeMinutes(eff, w.windowMin, rbCfg);
+              const label = !entry.custom && !entry.fallback ? id : cur.model;
+              candidates.push({ label, q, w, goAt, isGoNow: minLeftNow <= w.windowMin });
+            }
+          }
+        }
+        cur = cur.fallback;
+      }
+    }
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => a.goAt.getTime() - b.goAt.getTime() || (b.q.remaining / Math.max(1, b.q.cap)) - (a.q.remaining / Math.max(1, a.q.cap)));
+    const goNowCount = candidates.filter(c => c.isGoNow).length;
+    const top = candidates[0];
+    return pack(top.q, { scope: 'model', model: top.label, eligibleCount: candidates.length, goNowCount });
+  };
   return {
-    literouter: { resetsAt: nextLiterouterResetAt().toISOString(), boundary: '00:00 GMT+7', resetUtcHour: LITEROUTER_RESET_UTC_HOUR },
-    openrouter: { resetsAt: nextOpenRouterResetAt().toISOString(), boundary: '00:00 UTC', resetUtcHour: OPENROUTER_RESET_UTC_HOUR },
-    google: { resetsAt: nextGoogleResetAt().toISOString(), boundary: 'midnight Pacific Time (RPD only; RPM/TPM reset every minute)', timezone: 'America/Los_Angeles' },
-    amd: { resetsAt: nextUtcHourResetAt(AMD_RESET_UTC_HOUR).toISOString(), boundary: '00:00 Beijing time (UTC+8)', resetUtcHour: AMD_RESET_UTC_HOUR }
+    literouter: { resetsAt: nextLiterouterResetAt().toISOString(), boundary: '00:00 GMT+7', resetUtcHour: LITEROUTER_RESET_UTC_HOUR, go: buildGo('literouter') },
+    openrouter: { resetsAt: nextOpenRouterResetAt().toISOString(), boundary: '00:00 UTC', resetUtcHour: OPENROUTER_RESET_UTC_HOUR, go: buildGo('openrouter') },
+    google: { resetsAt: nextGoogleResetAt().toISOString(), boundary: 'midnight Pacific Time (RPD only; RPM/TPM reset every minute)', timezone: 'America/Los_Angeles', go: buildGo('google') },
+    amd: { resetsAt: nextUtcHourResetAt(AMD_RESET_UTC_HOUR).toISOString(), boundary: '00:00 Beijing time (UTC+8)', resetUtcHour: AMD_RESET_UTC_HOUR, go: buildGo('amd') }
   };
 }
 
@@ -2676,6 +2741,50 @@ function awakeMinutesLeft(now, reset, cfg) {
     if (hi > lo) sleepMs += (hi - lo);
   }
   return Math.max(0, (endMs - startMs - sleepMs) / 60000);
+}
+
+function resetBumpWindowFor(q, cfg) {
+  const fallbackMin = Number.isFinite(cfg.fallbackWindowMinutes) ? cfg.fallbackWindowMinutes : 60;
+  const earlyMin = Number.isFinite(cfg.earlyWindowMinutes) ? cfg.earlyWindowMinutes : 180;
+  const fullThresh = Number.isFinite(cfg.fullBarThreshold) ? cfg.fullBarThreshold : 0.75;
+  const drainMult = Number.isFinite(cfg.rpmDrainMultiplier) ? cfg.rpmDrainMultiplier : 2.5;
+  const remFrac = q.cap > 0 ? (q.remaining / q.cap) : 0;
+  const drainMin = (q.rpm && q.rpm > 0) ? (q.remaining / q.rpm) * drainMult : null;
+  let windowMin = fallbackMin;
+  let why = `last ${Math.round(fallbackMin)}m`;
+  if (remFrac >= fullThresh && earlyMin > windowMin) {
+    windowMin = earlyMin;
+    why = `≥${Math.round(fullThresh * 100)}% full → ${Math.round(earlyMin)}m awake`;
+  }
+  if (drainMin != null && drainMin > windowMin) {
+    windowMin = drainMin;
+    why = `~${Math.round(drainMin)}m to drain at ${q.rpm} RPM`;
+  }
+  return { windowMin, drainMin, remFrac, why };
+}
+
+function subtractAwakeMinutes(effReset, windowMin, cfg) {
+  const tzMs = (Number.isFinite(cfg.tzOffsetMinutes) ? cfg.tzOffsetMinutes : 60) * 60000;
+  const sleepStart = Number.isFinite(cfg.sleepStartHour) ? cfg.sleepStartHour : 1;
+  const sleepEnd = Number.isFinite(cfg.sleepEndHour) ? cfg.sleepEndHour : 8;
+  let curMs = effReset.getTime() + tzMs;
+  let remMs = Math.max(0, Number(windowMin) || 0) * 60000;
+  if (remMs === 0) return new Date(effReset.getTime());
+  if (sleepStart === sleepEnd) return new Date(effReset.getTime() - remMs);
+  const sleepDurMs = ((sleepEnd - sleepStart + 24) % 24) * 3600000;
+  for (let iter = 0; iter < 30 && remMs > 0; iter++) {
+    const d = new Date(curMs);
+    d.setUTCHours(0, 0, 0, 0);
+    let sStart = d.getTime() + sleepStart * 3600000;
+    let sEnd = sStart + sleepDurMs;
+    if (sStart >= curMs) { sStart -= 86400000; sEnd -= 86400000; }
+    if (curMs > sStart && curMs <= sEnd) { curMs = sStart; continue; }
+    const awakeMs = curMs - sEnd;
+    if (awakeMs >= remMs) { curMs -= remMs; remMs = 0; break; }
+    remMs -= awakeMs;
+    curMs = sStart;
+  }
+  return new Date(curMs - tzMs);
 }
 
 function isResetBumpEligible(hop, q) {

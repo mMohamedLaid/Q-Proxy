@@ -2927,10 +2927,29 @@
       hour: 'numeric', minute: '2-digit', second: '2-digit',
       month: 'short', day: 'numeric'
     });
+    const go = info.go && info.go.enabled && info.go.goAt ? info.go : null;
+    const goAtMs = go ? new Date(go.goAt).getTime() : 0;
+    const goTimeLocal = go ? new Date(goAtMs).toLocaleString(undefined, {
+      hour: 'numeric', minute: '2-digit', second: '2-digit',
+      month: 'short', day: 'numeric'
+    }) : '';
+    const goUnit = (go && go.unit) ? ' ' + go.unit : '';
+    const goScope = go && go.scope === 'model'
+      ? ` · ${go.goNowCount > 1 ? `${go.goNowCount}/${go.eligibleCount} eligible models` : `earliest: ${go.model}`} (${go.remaining}/${go.cap}${goUnit} left)`
+      : (go ? ` · ${go.remaining}/${go.cap}${goUnit} left` : '');
     const tick = () => {
       const remaining = resetsAt - Date.now();
+      let goLine = '';
+      if (go) {
+        const untilGo = goAtMs - Date.now();
+        if (go.isGoNow || untilGo <= 0) {
+          goLine = `<div style="margin-top:4px;font-size:12px;color:#4ADE80;"><b>Use without fear: GO NOW</b>${escapeHtml(goScope)} · ${escapeHtml(go.why || '')}</div>`;
+        } else {
+          goLine = `<div style="margin-top:4px;font-size:12px;">Use without fear in <span class="countdown" style="color:#4ADE80;">${formatCountdown(untilGo)}</span> — at ${escapeHtml(goTimeLocal)} (your local time)${escapeHtml(goScope)} · ${escapeHtml(go.why || '')}</div>`;
+        }
+      }
       $('#provider-reset-timer').innerHTML = remaining > 0
-        ? `<div class="provider-reset-banner">${escapeHtml(label)} quota resets in <span class="countdown">${formatCountdown(remaining)}</span> — at ${escapeHtml(endTimeLocal)} (your local time)${info.boundary ? ` · provider boundary: ${escapeHtml(info.boundary)}` : ''}</div>`
+        ? `<div class="provider-reset-banner"><div>${escapeHtml(label)} quota resets in <span class="countdown">${formatCountdown(remaining)}</span> — at ${escapeHtml(endTimeLocal)} (your local time)${info.boundary ? ` · provider boundary: ${escapeHtml(info.boundary)}` : ''}</div>${goLine}</div>`
         : `<div class="provider-reset-banner">${escapeHtml(label)} quota should have reset — refresh to confirm</div>`;
       if (remaining <= 0) { clearInterval(resetCountdownInterval); resetCountdownInterval = null; }
     };

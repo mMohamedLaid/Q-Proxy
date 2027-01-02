@@ -1705,6 +1705,11 @@ async function main() {
       check('reset-bump: huge-RPD paceable Google Gemma hop is excluded from expiringStandalone',
         Array.isArray(prG.expiringStandalone) && !prG.expiringStandalone.some(x => x.id === 'zz-gemma-paceable'),
         JSON.stringify(prG.expiringStandalone));
+      const uRes = await (await fetch(BASE + '/admin/api/usage', { headers: admin2 })).json();
+      const orGo = uRes.providerResets?.openrouter?.go;
+      check('reset-bump: /admin/api/usage includes OpenRouter "use without fear" goAt timestamp',
+        Boolean(orGo && orGo.enabled && orGo.goAt && Number.isFinite(Date.parse(orGo.goAt)) && orGo.windowMin >= 60 && orGo.cap > 0),
+        JSON.stringify(orGo));
       await (await fetch(BASE + '/admin/api/models/zz-gemma-paceable', { method: 'DELETE', headers: admin2 })).text();
     }
 
