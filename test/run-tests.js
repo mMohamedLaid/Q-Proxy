@@ -1662,6 +1662,38 @@ async function main() {
       await (await fetch(BASE + '/admin/api/models/zz-p1-g', { method: 'DELETE', headers: admin2 })).text();
     }
 
+    // ── Phase 2: worker-pool admission, exclude list, image filtering & AMD budgeted tier ──
+    {
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({
+          id: 'zz-pool-test',
+          entry: {
+            custom: true, strategy: 'pool', provider: 'google', model: 'zz-pool-txt', status: 'active', poolType: 'renewable',
+            rpm: 15, tpm: 16000, rpd: 500,
+            fallback: { provider: 'zai', model: 'zz-pool-vis', status: 'active', poolType: 'unlimited', maxConcurrent: 1, info: { input: ['text', 'image'] } }
+          }
+        })
+      })).text();
+      const pr = await (await fetch(BASE + '/admin/api/pool', { headers: admin2 })).json();
+      const wpRows = pr.pools?.['zz-pool-test'] || [];
+      check('phase2: /admin/api/pool returns live rows + config + expiringStandalone',
+        wpRows.length === 2 && pr.config && Array.isArray(pr.expiringStandalone), JSON.stringify({ len: wpRows.length, cfg: pr.config }));
+      const exRes = await (await fetch(BASE + '/admin/api/pool/exclude', {
+        method: 'POST', headers: admin2, body: JSON.stringify({ key: 'google|zz-pool-txt', excluded: true })
+      })).json();
+      const pr2 = await (await fetch(BASE + '/admin/api/pool', { headers: admin2 })).json();
+      const rowEx = (pr2.pools?.['zz-pool-test'] || []).find(x => x.key === 'google|zz-pool-txt');
+      check('phase2: excluding a hop via /admin/api/pool/exclude marks it excluded in live preview',
+        exRes.ok && rowEx && rowEx.excluded === true && rowEx.admitted === false, JSON.stringify(rowEx));
+      await (await fetch(BASE + '/admin/api/pool/exclude', {
+        method: 'POST', headers: admin2, body: JSON.stringify({ key: 'google|zz-pool-txt', excluded: false })
+      })).text();
+      await (await fetch(BASE + '/admin/api/models/zz-pool-test', { method: 'DELETE', headers: admin2 })).text();
+      await (await fetch(BASE + '/admin/api/models/zz-pool-txt-g', { method: 'DELETE', headers: admin2 })).text();
+      await (await fetch(BASE + '/admin/api/models/zz-pool-vis-z', { method: 'DELETE', headers: admin2 })).text();
+    }
+
     // ── chat-route lockout + /budget (kept last: the lockout blocks this IP's chat calls) ──
     r = await fetch(BASE + '/budget'); await r.text();
     check('/budget needs the admin key', r.status === 401, String(r.status));

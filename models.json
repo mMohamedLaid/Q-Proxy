@@ -1629,5 +1629,99 @@
         }
       }
     }
+  },
+  "worker-pool": {
+    "custom": true,
+    "strategy": "pool",
+    "info": {
+      "context": 131072,
+      "maxOutput": 16384,
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true
+    },
+    "notes": "Load-aware free worker pool for OpenCode subagents/busywork. Gates tools, images, context caps, maxConcurrent, TPM reservations (with p95 margin), manual spare headroom, and expiring-first priority. AMD and OpenRouter stay excluded by default.",
+    "model": "gemini-3.1-flash-lite",
+    "provider": "google",
+    "status": "active",
+    "poolType": "renewable",
+    "rpm": 15,
+    "tpm": 250000,
+    "rpd": 500,
+    "privacy": "may-train",
+    "fallback": {
+      "model": "gemini-3.5-flash-lite",
+      "provider": "google",
+      "status": "active",
+      "poolType": "renewable",
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500,
+      "privacy": "may-train",
+      "fallback": {
+        "model": "qwen/qwen3.8-27b",
+        "provider": "groq",
+        "status": "active",
+        "poolType": "renewable",
+        "fallback": {
+          "model": "openai/gpt-oss-120b",
+          "provider": "groq",
+          "status": "active",
+          "poolType": "renewable",
+          "fallback": {
+            "model": "glm-5.3-flash:free",
+            "provider": "literouter",
+            "status": "active",
+            "poolType": "renewable",
+            "maxConcurrent": 1,
+            "fallback": {
+              "model": "glm-5.3-flash-cheap:free",
+              "provider": "literouter",
+              "status": "active",
+              "poolType": "renewable",
+              "maxConcurrent": 1,
+              "fallback": {
+                "model": "qwen3.8-27b:free",
+                "provider": "literouter",
+                "status": "active",
+                "poolType": "renewable",
+                "maxConcurrent": 1,
+                "fallback": {
+                  "model": "glm-4.6v-flash",
+                  "provider": "zai",
+                  "status": "active",
+                  "poolType": "unlimited",
+                  "burnsOnFail": false,
+                  "maxConcurrent": 1,
+                  "fallback": {
+                    "model": "glm-5.3-flash:free",
+                    "provider": "crowllm",
+                    "status": "active",
+                    "poolType": "renewable",
+                    "fallback": {
+                      "model": "gemma-4-31b-it",
+                      "provider": "google",
+                      "status": "active",
+                      "poolType": "renewable",
+                      "rpm": 30,
+                      "tpm": 16000,
+                      "rpd": 14400,
+                      "tpmLimit": 14000,
+                      "privacy": "may-train"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

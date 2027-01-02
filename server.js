@@ -1717,6 +1717,15 @@ function cleanDefaults(raw) {
     const dm = Number(rb.rpmDrainMultiplier); if (Number.isFinite(dm) && dm >= 0.5 && dm <= 20) crb.rpmDrainMultiplier = dm;
     if (Object.keys(crb).length) out.global.resetBump = crb;
   }
+  if (src.global && src.global.pool && typeof src.global.pool === 'object') {
+    const pl = src.global.pool, cpl = {};
+    if (Array.isArray(pl.excluded)) cpl.excluded = [...new Set(pl.excluded.map(x => String(x || '').trim()).filter(x => x && x.includes('|') && !isReservedKey(x)).slice(0, 200))];
+    const ms = Number(pl.manualSafetyMultiplier); if (Number.isFinite(ms) && ms >= 0 && ms <= 10) cpl.manualSafetyMultiplier = +ms.toFixed(2);
+    const ip = Number(pl.inFlightPenalty); if (Number.isFinite(ip) && ip >= 0 && ip <= 10) cpl.inFlightPenalty = +ip.toFixed(2);
+    const tm = Number(pl.tpmSafetyMargin); if (Number.isFinite(tm) && tm >= 0 && tm <= 0.5) cpl.tpmSafetyMargin = +tm.toFixed(3);
+    if (typeof pl.includeExpGeneralists === 'boolean') cpl.includeExpGeneralists = pl.includeExpGeneralists;
+    if (Object.keys(cpl).length) out.global.pool = cpl;
+  }
   return { value: out, problems };
 }
 let USER_DEFAULTS = { providers: {}, global: {} };
@@ -2599,6 +2608,235 @@ function applyResetBump(providers, log, estTokens = 0, hasTools = false) {
   return out;
 }
 
+// ============================================================
+// PHASE 2: LIVE ADMISSION CONTROL, LOAD-AWARE POOL SCORING &
+//          MANUAL-VS-POOL SPARE HEADROOM RESERVATION
+// ============================================================
+const hopInFlight = new Map();        // "provider|model" -> active upstream call count
+const hopTpmWindows = new Map();      // "provider|model" -> { minute, tokens }
+const hopLatencyEwma = new Map();     // "provider|model" -> Peak-EWMA latency ms
+const manualRateWindows = new Map();  // "provider|model" -> ascending Date.now() within 30m
+const MANUAL_RATE_WINDOW_MS = 30 * 60 * 1000;
+
+function poolKeyOf(hop) {
+  const m = hop.provider === 'google' ? normalizeGoogleModelId(hop.model) : String(hop.model || '').trim();
+  return `${hop.provider}|${m}`;
+}
+function getPoolConfig() {
+  const p = (USER_DEFAULTS && USER_DEFAULTS.global && USER_DEFAULTS.global.pool) || {};
+  return {
+    excluded: Array.isArray(p.excluded) ? p.excluded : [],
+    manualSafetyMultiplier: Number.isFinite(p.manualSafetyMultiplier) ? p.manualSafetyMultiplier : 2.0,
+    inFlightPenalty: Number.isFinite(p.inFlightPenalty) ? p.inFlightPenalty : 0.75,
+    tpmSafetyMargin: Number.isFinite(p.tpmSafetyMargin) ? p.tpmSafetyMargin : 0.10,
+    includeExpGeneralists: typeof p.includeExpGeneralists === 'boolean' ? p.includeExpGeneralists : true,
+  };
+}
+function isHopExcludedFromPool(hop, excludedArr) {
+  if (!hop || !Array.isArray(excludedArr) || !excludedArr.length) return false;
+  return excludedArr.includes(poolKeyOf(hop)) || excludedArr.includes(`${hop.provider}|*`);
+}
+function hasImageParts(req) {
+  const msgs = req && Array.isArray(req.messages) ? req.messages : [];
+  for (const m of msgs) {
+    if (!Array.isArray(m?.content)) continue;
+    for (const p of m.content) {
+      if (p && typeof p === 'object' && (p.type === 'image_url' || p.type === 'image')) return true;
+    }
+  }
+  return false;
+}
+function hopMaxConcurrent(hop) {
+  if (hop && Number(hop.maxConcurrent) > 0) return Math.round(Number(hop.maxConcurrent));
+  if (hop?.provider === 'zai') return 1;
+  if (hop?.provider === 'literouter') return Math.max(1, LITEROUTER_KEYS.length);
+  return 0;
+}
+function noteManualCall(hop) {
+  if (!hop || !hop.provider || !hop.model) return;
+  const k = poolKeyOf(hop), now = Date.now(), cutoff = now - MANUAL_RATE_WINDOW_MS;
+  const arr = manualRateWindows.get(k) || [];
+  while (arr.length && arr[0] <= cutoff) arr.shift();
+  arr.push(now);
+  manualRateWindows.set(k, arr);
+}
+function manualRatePerMin(hop) {
+  const k = poolKeyOf(hop), now = Date.now(), cutoff = now - MANUAL_RATE_WINDOW_MS;
+  const arr = manualRateWindows.get(k);
+  if (!arr || !arr.length) return 0;
+  while (arr.length && arr[0] <= cutoff) arr.shift();
+  if (!arr.length) return 0;
+  const spanMin = Math.max(5, (now - arr[0]) / 60000);
+  return +(arr.length / spanMin).toFixed(3);
+}
+function hopP95Margin(hop, fallbackMargin) {
+  const c = tokenCalibration[poolKeyOf(hop)];
+  if (c && c.n >= 3 && Number.isFinite(c.p95Margin)) return c.p95Margin;
+  return fallbackMargin;
+}
+function hopTpmUsedNow(hop) {
+  if (!hop || !(Number(hop.tpm) > 0)) return 0;
+  const nowMin = Math.floor(Date.now() / 60000);
+  if (hop.provider === 'google') {
+    const st = googleWindowState(hop.model, 0);
+    return st.tpmWindowMinute === nowMin ? (st.tpmTokens || 0) : 0;
+  }
+  const st = hopTpmWindows.get(poolKeyOf(hop));
+  return (st && st.minute === nowMin) ? (st.tokens || 0) : 0;
+}
+function reserveHopTpm(hop, tokens) {
+  if (!hop || hop.provider === 'google' || !(Number(hop.tpm) > 0) || !(tokens > 0)) return 0;
+  const k = poolKeyOf(hop), nowMin = Math.floor(Date.now() / 60000);
+  let st = hopTpmWindows.get(k);
+  if (!st || st.minute !== nowMin) { st = { minute: nowMin, tokens: 0 }; hopTpmWindows.set(k, st); }
+  st.tokens += tokens;
+  return tokens;
+}
+function refundHopTpm(hop, tokens, atMs) {
+  if (!hop || hop.provider === 'google' || !(tokens > 0)) return;
+  const k = poolKeyOf(hop), st = hopTpmWindows.get(k);
+  if (!st || st.minute !== Math.floor((atMs || Date.now()) / 60000)) return;
+  st.tokens = Math.max(0, st.tokens - tokens);
+}
+function reconcileHopTpm(hop, estTokens, actualTokens, atMs) {
+  if (!hop || hop.provider === 'google' || !(estTokens > 0) || !Number.isFinite(actualTokens)) return;
+  const k = poolKeyOf(hop), st = hopTpmWindows.get(k);
+  if (!st || st.minute !== Math.floor((atMs || Date.now()) / 60000)) return;
+  st.tokens = Math.max(0, st.tokens + (actualTokens - estTokens));
+}
+function recordHopLatency(hop, ms) {
+  if (!hop || !Number.isFinite(ms) || ms <= 0) return;
+  const k = poolKeyOf(hop), prev = hopLatencyEwma.get(k);
+  const next = prev == null ? ms : (ms > prev ? 0.6 * ms + 0.4 * prev : 0.15 * ms + 0.85 * prev);
+  hopLatencyEwma.set(k, Math.round(next));
+}
+function computePoolDecision(hops, opts = {}) {
+  const cfg = getPoolConfig();
+  const rbCfg = (USER_DEFAULTS && USER_DEFAULTS.global && USER_DEFAULTS.global.resetBump) || {};
+  const now = new Date();
+  const estTokens = Number(opts.estTokens) || 0;
+  const hasTools = Boolean(opts.hasTools);
+  const hasImage = Boolean(opts.hasImage);
+  const nimRequest = opts.nimRequest || null;
+  const clientMax = opts.clientMax ?? null;
+  const fallbackMin = Number.isFinite(rbCfg.fallbackWindowMinutes) ? rbCfg.fallbackWindowMinutes : 60;
+  const earlyMin = Number.isFinite(rbCfg.earlyWindowMinutes) ? rbCfg.earlyWindowMinutes : 180;
+  const fullThresh = Number.isFinite(rbCfg.fullBarThreshold) ? rbCfg.fullBarThreshold : 0.75;
+  const drainMult = Number.isFinite(rbCfg.rpmDrainMultiplier) ? rbCfg.rpmDrainMultiplier : 2.5;
+
+  const rows = hops.map((hop, idx) => {
+    const k = poolKeyOf(hop);
+    const inf = modelInfoFor(hop);
+    const hopSupportsImg = Array.isArray(inf.input) ? inf.input.includes('image') : false;
+    const hopSupportsTools = hop.tools !== false && inf.tools !== false;
+    const excluded = isHopExcludedFromPool(hop, cfg.excluded);
+    const benched = hopBench.has(hopBenchKey(hop));
+    const inFlight = hopInFlight.get(k) || 0;
+    const maxConc = hopMaxConcurrent(hop);
+    const margin = hopP95Margin(hop, cfg.tpmSafetyMargin);
+    const rawEst = nimRequest ? estimateRequestTokens({ ...nimRequest, max_tokens: resolveHopMaxTokens(clientMax, hop, hasTools) }, hop.provider) : estTokens;
+    const resEst = Math.ceil(rawEst * (1 + margin));
+    const tpmCap = Number(hop.tpm) > 0 ? Number(hop.tpm) : 0;
+    const tpmUsed = hopTpmUsedNow(hop);
+    const tpmHeadroom = tpmCap ? Math.max(0, tpmCap - tpmUsed) : null;
+    const tpmHeadroomFrac = tpmCap ? Math.max(0.0, tpmHeadroom / tpmCap) : 1;
+    const rpmWait = rpmWaitMs(hop);
+    const ewmaLat = hopLatencyEwma.get(k) || null;
+    const eff = effectiveResetAtForProvider(hop.provider, now, rbCfg);
+    const q = eff ? hopDailyQuotaStats(hop) : null;
+    const awakeMin = eff ? Math.max(0, Math.round(awakeMinutesLeft(now, eff, rbCfg))) : null;
+    const mRate = manualRatePerMin(hop);
+    const manualReserve = (q && awakeMin != null && mRate > 0) ? Math.ceil(cfg.manualSafetyMultiplier * mRate * awakeMin) : 0;
+    const spare = q ? Math.max(0, q.remaining - manualReserve) : null;
+    const ctxCap = literouterContextCap(hop);
+
+    let skipReason = null;
+    let eligible = true;
+    let admitted = true;
+    if (excluded) { eligible = false; admitted = false; skipReason = 'excluded'; }
+    else if (hop.status && hop.status !== 'active') { eligible = false; admitted = false; skipReason = `status:${hop.status}`; }
+    else if (hop.poolType === 'paid' || hop.poolType === 'practically-paid') { eligible = false; admitted = false; skipReason = 'protected-pool'; }
+    else if (benched) { eligible = false; admitted = false; skipReason = 'benched'; }
+    else if (hasTools && !hopSupportsTools) { eligible = false; admitted = false; skipReason = 'no-tools'; }
+    else if (hasImage && !hopSupportsImg) { eligible = false; admitted = false; skipReason = 'no-image'; }
+    else if (estTokens > 0 && ((ctxCap && estTokens > ctxCap.cap) || (hop.tpmLimit && estTokens > hop.tpmLimit))) { eligible = false; admitted = false; skipReason = 'context-cap'; }
+    else if (q && q.remaining <= 0) { eligible = false; admitted = false; skipReason = 'quota-empty'; }
+    else if (q && mRate > 0 && spare <= 0) { eligible = false; admitted = false; skipReason = 'reserved-for-manual'; }
+    else {
+      if (maxConc > 0 && inFlight >= maxConc) { admitted = false; skipReason = `full:${inFlight}/${maxConc}`; }
+      else if (rpmWait > 0) { admitted = false; skipReason = `rpm-wait:${Math.ceil(rpmWait / 1000)}s`; }
+      else if (tpmCap > 0 && resEst > 0 && (tpmUsed + resEst) > tpmCap) { admitted = false; skipReason = `tpm-full:${tpmUsed}+${resEst}>${tpmCap}`; }
+    }
+
+    let burnUrgency = 0;
+    let expiring = false;
+    if (q && spare > 0 && q.cap > 0 && awakeMin != null) {
+      const remFrac = spare / q.cap;
+      const drainMin = (q.rpm && q.rpm > 0) ? (spare / q.rpm) * drainMult : null;
+      const windowMin = Math.max(fallbackMin, remFrac >= fullThresh ? earlyMin : 0, drainMin ?? 0);
+      if (awakeMin <= windowMin) {
+        expiring = true;
+        burnUrgency = +(spare / Math.max(1, awakeMin)).toFixed(2);
+      }
+    }
+    const basePriority = (Number(hop.poolPriority) > 0 ? Number(hop.poolPriority) : 10) / (1 + 0.15 * idx);
+    const urgencyMult = expiring ? (1 + Math.min(8, burnUrgency)) : 1;
+    const latPenalty = (ewmaLat && ewmaLat > 5000) ? Math.min(6, ewmaLat / 5000) : 1;
+    const loadPenalty = (1 + cfg.inFlightPenalty * inFlight) * latPenalty / Math.max(0.25, tpmHeadroomFrac);
+    const score = eligible ? +((basePriority * urgencyMult) / loadPenalty).toFixed(3) : 0;
+
+    return {
+      idx, hop, key: k, provider: hop.provider, model: hop.model,
+      eligible, admitted, excluded, benched, skipReason, score,
+      inFlight, maxConcurrent: maxConc,
+      tpmUsed, tpmCap, tpmHeadroom, resEst, p95Margin: margin,
+      remaining: q ? q.remaining : null, cap: q ? q.cap : null,
+      awakeMinLeft: awakeMin, manualRatePerMin: mRate, manualReserve, spare,
+      expiring, burnUrgency, ewmaLatencyMs: ewmaLat,
+      hasImage: hopSupportsImg, hasTools: hopSupportsTools,
+    };
+  });
+
+  const sorted = rows.slice().sort((a, b) => {
+    const rank = x => x.admitted ? 2 : x.eligible ? 1 : 0;
+    return (rank(b) - rank(a)) || (b.score - a.score) || (a.idx - b.idx);
+  });
+  return { config: cfg, rows: sorted };
+}
+function computeExpiringStandalone() {
+  const rbCfg = (USER_DEFAULTS && USER_DEFAULTS.global && USER_DEFAULTS.global.resetBump) || {};
+  if (rbCfg.enabled === false) return [];
+  const now = new Date();
+  const fallbackMin = Number.isFinite(rbCfg.fallbackWindowMinutes) ? rbCfg.fallbackWindowMinutes : 60;
+  const earlyMin = Number.isFinite(rbCfg.earlyWindowMinutes) ? rbCfg.earlyWindowMinutes : 180;
+  const fullThresh = Number.isFinite(rbCfg.fullBarThreshold) ? rbCfg.fullBarThreshold : 0.75;
+  const drainMult = Number.isFinite(rbCfg.rpmDrainMultiplier) ? rbCfg.rpmDrainMultiplier : 2.5;
+  const seen = new Set();
+  const out = [];
+  for (const [id, e] of Object.entries(MODEL_MAPPING || {})) {
+    if (!e || e.custom || e.fallback || (e.status && e.status !== 'active')) continue;
+    const k = poolKeyOf(e);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const eff = effectiveResetAtForProvider(e.provider, now, rbCfg);
+    const q = eff ? hopDailyQuotaStats(e) : null;
+    if (!eff || !q || q.remaining <= 0 || q.cap <= 0) continue;
+    const minLeft = awakeMinutesLeft(now, eff, rbCfg);
+    const remFrac = q.remaining / q.cap;
+    const drainMin = (q.rpm && q.rpm > 0) ? (q.remaining / q.rpm) * drainMult : null;
+    const windowMin = Math.max(fallbackMin, remFrac >= fullThresh ? earlyMin : 0, drainMin ?? 0);
+    if (minLeft > windowMin) continue;
+    const urgency = +(q.remaining / Math.max(1, minLeft)).toFixed(2);
+    out.push({
+      id, provider: e.provider, model: e.model,
+      remaining: q.remaining, cap: q.cap, awakeMinLeft: Math.max(0, Math.round(minLeft)),
+      drainMin: drainMin != null ? Math.round(drainMin) : null,
+      urgency, wontFinish: drainMin != null && drainMin > minLeft,
+    });
+  }
+  return out.sort((a, b) => (b.urgency - a.urgency) || a.awakeMinLeft - b.awakeMinLeft);
+}
+
 // Per-model, per-key rpm/tpm/rpd usage for any Google hop that actually
 // configures at least one of those — mirrors literouterCapSnapshot's
 // shape so the admin dashboard can render both the same way.
@@ -3277,6 +3515,7 @@ function classifyHop(pc, sampleTokens = 8000) {
   const rules = Array.isArray(pc.limitRules) ? pc.limitRules.filter(r => r && r.unit) : [];
   const derived = [];
   if (l.rpm > 0) derived.push({ unit: 'requests', amount: l.rpm, reset: 'per-minute', scope: 'this-account' });
+  else if (pc.provider === 'amd' && poolType === 'renewable') derived.push({ unit: 'requests', amount: AMD_BASE_RPM, reset: 'per-minute', scope: 'this-account' });
   if (l.tpm > 0) derived.push({ unit: 'tokens-total', amount: l.tpm, reset: 'per-minute', scope: 'this-account' });
   const openrouterPoolTotal = (typeof OPENROUTER_KEYS !== 'undefined' && OPENROUTER_KEYS.length ? OPENROUTER_KEYS.length : 1) * (typeof OPENROUTER_DAILY_CAP === 'number' ? OPENROUTER_DAILY_CAP : 50);
   if (l.rpd > 0) derived.push({ unit: 'requests', amount: l.rpd, reset: 'per-day', scope: pc.provider === 'openrouter' ? 'this-account' : 'this-model' });
@@ -3307,6 +3546,8 @@ function classifyHop(pc, sampleTokens = 8000) {
       tier = 'scarce'; binding = worstDailyLabel;
     } else if (worstDailyPct > 0.1) {
       tier = 'budgeted'; binding = worstDailyLabel;
+    } else if (pc.provider === 'amd' && poolType === 'renewable') {
+      tier = 'budgeted'; binding = `${AMD_DAILY_BASE_CAP.toFixed(2)} pt/d · ${AMD_BASE_RPM} rpm`;
     } else if (minRules.length) {
       tier = 'paceable';
       const mr = minRules.find(r => r.unit.startsWith('tokens')) || minRules[0];
@@ -3684,13 +3925,36 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
     : ((typeof nimRequest.max_tokens === 'number' && nimRequest.max_tokens > 0) ? nimRequest.max_tokens : null);
   const isAgentCall = Array.isArray(nimRequest.tools) && nimRequest.tools.length > 0;
   const estResetTokens = estimateInputTokens(nimRequest) + Math.min(clientRequestedTokens || 0, 2048);
+  const reqMapping = opts.mapping || MODEL_MAPPING;
+  const rawEntry = reqMapping[modelId] || null;
+  const isPoolEntry = Boolean(rawEntry && rawEntry.strategy === 'pool');
+  const callSource = (isPoolEntry || (rawEntry && rawEntry.custom)) ? 'pool' : 'manual';
   let providers;
   try {
-    providers = resolveModelChain(modelId, opts.mapping || MODEL_MAPPING);   // opts.mapping: the public models plus this user's own bundle
-    providers = applyResetBump(providers, log, estResetTokens, isAgentCall);
+    providers = resolveModelChain(modelId, reqMapping);   // opts.mapping: the public models plus this user's own bundle
+    if (isPoolEntry && providers.length > 1) {
+      const dec = computePoolDecision(providers, {
+        estTokens: estResetTokens,
+        hasTools: isAgentCall,
+        hasImage: hasImageParts(nimRequest),
+        clientMax: clientRequestedTokens,
+        nimRequest,
+      });
+      const usable = dec.rows.filter(r => r.eligible);
+      providers = (usable.length ? usable : dec.rows.filter(r => !r.excluded)).map(r => r.hop);
+      if (!providers.length) {
+        const err = new Error(`All hops in pool "${modelId}" are excluded from the pool.`);
+        err.response = { status: 503 };
+        throw err;
+      }
+      const top = usable[0];
+      if (top) log('INFO', `[pool] ${modelId} -> ${hopLabel(top.hop)} (score ${top.score}, inFlight ${top.inFlight}${top.maxConcurrent ? '/' + top.maxConcurrent : ''}${top.expiring ? `, expiring ${top.awakeMinLeft}m` : ''})`);
+    } else {
+      providers = applyResetBump(providers, log, estResetTokens, isAgentCall);
+    }
   } catch (e) {
     const err = new Error(`Could not resolve model "${modelId}": ${e.message}`);
-    err.response = { status: 400 };
+    err.response = { status: e.response?.status || 400 };
     throw err;
   }
   if (!providers || !providers.length) {
@@ -3927,7 +4191,14 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
 
       if (opts.onHop) opts.onHop(providerConfig);
       rpmNoteSent(providerConfig);   // counts the try whether it succeeds or fails
+      if (callSource === 'manual') noteManualCall(providerConfig);
       const attemptStartedAt = Date.now();
+      const poolK = poolKeyOf(providerConfig);
+      hopInFlight.set(poolK, (hopInFlight.get(poolK) || 0) + 1);
+      const poolMargin = hopP95Margin(providerConfig, getPoolConfig().tpmSafetyMargin);
+      const poolTpmReserved = providerConfig.provider === 'google'
+        ? 0
+        : reserveHopTpm(providerConfig, Math.ceil(estimateRequestTokens(hopReq, providerConfig.provider) * (1 + poolMargin)));
       const tw = effectiveTimeout(providers, hopIdx, nimRequest, clientRequestedTokens);
       if (attemptNum === 1 && tw.why !== 'explicit' && tw.why !== 'default' && tw.ms !== tw.normal) {
         log('INFO', `[patience] ${hopLabel(providerConfig)} may take up to ${shortDuration(tw.ms)} to answer — ${tw.why === 'no-fallback' ? 'no other hop could take this request right now' : 'the fallback behind it is a different, weaker model'}`);
@@ -3955,6 +4226,8 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
         );
         if (pickedGoogleKey) noteGoogleUse(providerConfig.model, pickedGoogleKey.keyIndex, response.status, true, googleEstTokens, pickedGoogleKey.soft ? { sentOverOurCount: true } : null);
         if (providerConfig.provider === 'groq') captureGroqRateHeaders(providerConfig.model, response.headers);
+        hopInFlight.set(poolK, Math.max(0, (hopInFlight.get(poolK) || 1) - 1));
+        recordHopLatency(providerConfig, Date.now() - attemptStartedAt);
         trackUsage(providerConfig.provider, providerConfig.model, true, null, Date.now() - attemptStartedAt);
         clearRequestWarning(providerConfig);   // it answered: whatever the provider said before is out of date
         clearHopBench(providerConfig, log, 'live 200');
@@ -3962,10 +4235,13 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
           provider: providerConfig.provider, model: providerConfig.model, outcome: 'used',
           ...(attemptNum > 1 ? { retries: attemptNum - 1 } : {})
         });
-        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, estInputTokens: estimateInputTokens(hopReq, providerConfig.provider), attempts, ...(pickedGoogleKey ? { google: { hop: providerConfig, keyIndex: pickedGoogleKey.keyIndex, est: googleEstTokens, at: googleReservedAt } } : {}) };
+        return { response, usedProvider: providerConfig.provider, usedModel: providerConfig.model, sentMaxTokens, estInputTokens: estimateInputTokens(hopReq, providerConfig.provider), poolTpmMeta: poolTpmReserved ? { hop: providerConfig, est: poolTpmReserved, at: attemptStartedAt } : null, attempts, ...(pickedGoogleKey ? { google: { hop: providerConfig, keyIndex: pickedGoogleKey.keyIndex, est: googleEstTokens, at: googleReservedAt } } : {}) };
 
       } catch (err) {
         const status = err.response?.status;
+        hopInFlight.set(poolK, Math.max(0, (hopInFlight.get(poolK) || 1) - 1));
+        if (poolTpmReserved) refundHopTpm(providerConfig, poolTpmReserved, attemptStartedAt);
+        if (status) recordHopLatency(providerConfig, Date.now() - attemptStartedAt);
         if (providerConfig.provider === 'groq' && err.response?.headers) captureGroqRateHeaders(providerConfig.model, err.response.headers);
         trackUsage(providerConfig.provider, providerConfig.model, false, status);
         hopFinalError = err;
@@ -4413,6 +4689,9 @@ app.post('/v1/chat/completions', async (req, res) => {
     let attemptCtlNow = null, attemptInfo = { canSkip: false }, skipFlag = false, upstreamAnswered = false;
     INFLIGHT.set(rid, {
       rid, user: userName, model, startedAt: reqStartedAt,
+      source: (ownBundle || MODEL_MAPPING[model]?.custom || MODEL_MAPPING[model]?.strategy === 'pool') ? 'pool' : 'manual',
+      provider: () => currentHopCfg?.provider || null,
+      estTokens: estimateInputTokens(nimRequest),
       hop: () => currentHop,
       waiting: () => !firstOutputAt && !upstreamAnswered && !clientGone,
       canSkip: () => attemptInfo.canSkip,
@@ -4487,7 +4766,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       clearKeepAliveOnly();
     };
 
-    const { response, usedProvider, usedModel, sentMaxTokens, attempts, google, estInputTokens } = await makeAPICall(model, nimRequest, stream || false, {
+    const { response, usedProvider, usedModel, sentMaxTokens, attempts, google, estInputTokens, poolTpmMeta } = await makeAPICall(model, nimRequest, stream || false, {
       // afterTry: a retry or the next hop is about to start. Nobody is waiting for the reply, so a failed try ends the request
       // (only the try already in flight is allowed to finish); a first try on this hop may still start if the hop can finish.
       clientGone: (pc, afterTry) => clientGone || stopped || (detached && (afterTry || !canFinishAfterDisconnect(pc || currentHopCfg))), signal: abortCtl.signal, rid, user: userName,
@@ -4686,6 +4965,7 @@ app.post('/v1/chat/completions', async (req, res) => {
         const pt = Number(streamUsage.prompt_tokens);
         if (Number.isFinite(pt)) {
           if (google) reconcileGoogleTokens(google.hop.model, google.keyIndex, google.hop, google.est, pt, google.at);
+          if (poolTpmMeta) reconcileHopTpm(poolTpmMeta.hop, poolTpmMeta.est, pt, poolTpmMeta.at);
           recordTokenCalibration(usedProvider, usedModel, estInputTokens || (google && google.est) || 0, pt);
         }
         if (usedProvider === 'amd') {
@@ -4932,6 +5212,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       logStitchedText('REPLY', `[${userName}] reply`, content, rid, userName);
 
       if (google && Number.isFinite(response.data?.usage?.prompt_tokens)) reconcileGoogleTokens(google.hop.model, google.keyIndex, google.hop, google.est, response.data.usage.prompt_tokens, google.at);
+      if (poolTpmMeta && Number.isFinite(response.data?.usage?.prompt_tokens)) reconcileHopTpm(poolTpmMeta.hop, poolTpmMeta.est, response.data.usage.prompt_tokens, poolTpmMeta.at);
       if (Number.isFinite(response.data?.usage?.prompt_tokens)) recordTokenCalibration(usedProvider, usedModel, estInputTokens || (google && google.est) || 0, response.data.usage.prompt_tokens);
       if (usedProvider === 'amd') {
         const u = response.data?.usage || {};
@@ -5410,6 +5691,37 @@ app.get('/admin/api/usage', requireAdmin, async (req, res) => {
     modelsDevMeta: filteredModelsDevMeta(),
     providerResets: providerResetInfo()
   });
+});
+
+app.get('/admin/api/pool', requireAdmin, (req, res) => {
+  const pools = {};
+  for (const [mid, entry] of Object.entries(MODEL_MAPPING || {})) {
+    if (!entry || entry.strategy !== 'pool') continue;
+    const hops = flattenEntry(entry);
+    const dec = computePoolDecision(hops, { estTokens: 1000, hasTools: true, hasImage: false });
+    pools[mid] = dec.rows.map(({ hop, ...r }) => r);
+  }
+  res.json({
+    config: getPoolConfig(),
+    pools,
+    expiringStandalone: computeExpiringStandalone(),
+  });
+});
+
+app.post('/admin/api/pool/exclude', requireAdmin, async (req, res) => {
+  const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+  const exclude = Boolean(req.body?.excluded);
+  if (!key || !key.includes('|') || isReservedKey(key)) {
+    return res.status(400).json({ error: { message: 'Body must include a valid "provider|model" key.', type: 'invalid_request_error', code: 400 } });
+  }
+  USER_DEFAULTS.global = USER_DEFAULTS.global || {};
+  USER_DEFAULTS.global.pool = USER_DEFAULTS.global.pool || {};
+  const set = new Set(Array.isArray(USER_DEFAULTS.global.pool.excluded) ? USER_DEFAULTS.global.pool.excluded : []);
+  if (exclude) set.add(key); else set.delete(key);
+  USER_DEFAULTS.global.pool.excluded = [...set];
+  const sync = await saveDefaults(`Q-Proxy admin: pool ${exclude ? 'exclude' : 'allow'} ${key}`);
+  log('INFO', `[pool] ${exclude ? 'excluded' : 're-enabled'} "${key}" from pool routing`);
+  res.json({ ok: true, excluded: USER_DEFAULTS.global.pool.excluded, githubSync: sync });
 });
 
 // ============================================================

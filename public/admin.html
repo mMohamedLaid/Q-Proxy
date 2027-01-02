@@ -1083,7 +1083,13 @@
     <div class="quick-usage" id="quick-usage"></div>
     <div class="provider-tabs" id="provider-tabs"></div>
     <div id="provider-reset-timer"></div>
+    <div id="expiring-standalone-bar"></div>
     <div id="providers"></div>
+  </section>
+
+  <section class="admin-only" id="pool-section" data-collapse="pool">
+    <div class="section-head"><h2>Worker pool &amp; hands-off</h2><span class="count split"><span id="pool-count"></span><button type="button" class="btn-secondary" id="pool-refresh-btn" style="padding:3px 9px;font-size:11px;">Refresh</button></span></div>
+    <div id="pool-body"><div class="empty-note">Loading live pool order…</div></div>
   </section>
 
   <section class="admin-only" id="tools-section" data-collapse="catalog">
@@ -1416,6 +1422,8 @@
   let groupByProvider = typeof savedPrefs.groupByProvider === 'boolean' ? savedPrefs.groupByProvider : true;
   let showBundlesInProviders = typeof savedPrefs.showBundlesInProviders === 'boolean' ? savedPrefs.showBundlesInProviders : true;
   let lastBundleLiveOrder = {};
+  let lastPoolData = null;
+  let lastExpiringMap = {};
   let reasoningSchemas = {};
   const syncState = {};
   // Which Literouter tier groups are expanded, remembered across re-renders
@@ -1553,6 +1561,7 @@
     const rules = Array.isArray(pc.limitRules) ? pc.limitRules.filter(r => r && r.unit) : [];
     const derived = [];
     if (rpm > 0) derived.push({ unit: 'requests', amount: rpm, reset: 'per-minute' });
+    else if (pc.provider === 'amd' && poolType === 'renewable') derived.push({ unit: 'requests', amount: 4, reset: 'per-minute' });
     if (tpm > 0) derived.push({ unit: 'tokens-total', amount: tpm, reset: 'per-minute' });
     const orPool = pc.provider === 'openrouter' ? (lastKeyPools || []).find(x => x.id === 'openrouter') : null;
     const orTotal = (orPool && orPool.keys && orPool.keys.length ? orPool.keys.length : 5) * (orPool && orPool.cap ? orPool.cap : 50);
@@ -1578,6 +1587,7 @@
       if (poolType === 'unlimited' && !dailyRules.length && !minRules.length) { tier = 'disposable'; binding = '∞'; }
       else if (worstDailyPct >= 2) { tier = 'scarce'; binding = worstDailyLabel; }
       else if (worstDailyPct > 0.1) { tier = 'budgeted'; binding = worstDailyLabel; }
+      else if (pc.provider === 'amd' && poolType === 'renewable') { tier = 'budgeted'; binding = '1.00 pt/d · 4 rpm'; }
       else if (minRules.length) {
         tier = 'paceable';
         const mr = minRules.find(r => r.unit.startsWith('tokens')) || minRules[0];
@@ -2809,7 +2819,8 @@
         ${!aggregate && entry.limitsEstimated ? `<span class="badge privacy-train" title="Not listed in provider's rate-limit table — RPM/TPM/RPD are unverified (using safe conservative floor)">??? est. limits</span>` : ''}
         ${aggregate ? '' : healthChip}
         ${!aggregate && entry.reasoningSchema ? `<span class="badge rate-limited">reasoning: ${escapeHtml(entry.reasoningSchema)}</span>` : ''}
-        ${entry.custom ? `<span class="badge rate-limited">🗂 custom bundle</span>` : ''}
+        ${!aggregate && lastExpiringMap[`${entry.provider}|${entry.provider === 'google' ? String(entry.model).replace(/^models\//i, '') : entry.model}`] ? (() => { const ex = lastExpiringMap[`${entry.provider}|${entry.provider === 'google' ? String(entry.model).replace(/^models\//i, '') : entry.model}`]; return `<span class="badge rate-limited" title="${escapeHtml(String(ex.remaining))}/${escapeHtml(String(ex.cap))} left · ${escapeHtml(String(ex.awakeMinLeft))}m awake until reset${ex.wontFinish ? ' — cannot finish before reset' : ''}">↻ expiring · ${escapeHtml(String(ex.awakeMinLeft))}m</span>`; })() : ''}
+        ${entry.custom ? `<span class="badge rate-limited">${entry.strategy === 'pool' ? '⚡ worker pool' : '🗂 custom bundle'}</span>` : ''}
         ${USER_MODE && currentMine[id] ? `<span class="badge rate-limited" title="You made this bundle; only you can use it">✎ yours</span>` : (Array.isArray(entry.private) && entry.private.length ? `<span class="badge rate-limited" title="Only these users (and the Admin) can see and call this model">🔒 private: ${escapeHtml(entry.private.join(', '))}</span>` : '')}
         <span class="card-actions">
           ${USER_MODE && currentMine[id] ? `<button type="button" class="btn-secondary mine-edit-btn" data-mine-edit="${escapeHtml(id)}">Edit</button><button type="button" class="btn-secondary mine-del-btn" data-mine-del="${escapeHtml(id)}">Delete</button>` : ''}
@@ -3154,6 +3165,78 @@
     usageList.forEach(u => { idx[u.provider + '|' + u.model] = u; });
     return idx;
   }
+
+  function renderExpiringBar() {
+    const el = $('#expiring-standalone-bar');
+    if (!el || USER_MODE) return;
+    const list = (lastPoolData && Array.isArray(lastPoolData.expiringStandalone)) ? lastPoolData.expiringStandalone : [];
+    lastExpiringMap = {};
+    list.forEach(x => { lastExpiringMap[`${x.provider}|${x.provider === 'google' ? String(x.model).replace(/^models\//i, '') : x.model}`] = x; });
+    if (!list.length) { el.innerHTML = ''; return; }
+    const chips = list.slice(0, 8).map(x => `<span class="phead-chip low copyable" data-copy="${escapeHtml(x.id)}" title="Click to copy · ${escapeHtml(String(x.remaining))}/${escapeHtml(String(x.cap))} left · urgency ${escapeHtml(String(x.urgency))}/min">↻ <b>${escapeHtml(x.id)}</b> · ${escapeHtml(String(x.remaining))}/${escapeHtml(String(x.cap))} left · ${escapeHtml(String(x.awakeMinLeft))}m awake${x.wontFinish ? ' (won\'t finish)' : ''}</span>`).join('');
+    el.innerHTML = `<div class="provider-reset-banner" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;"><span style="font-weight:600;color:#FCD34D;">Use before reset:</span>${chips}</div>`;
+  }
+  function renderPoolPanel() {
+    const body = $('#pool-body');
+    const cnt = $('#pool-count');
+    if (!body || USER_MODE) return;
+    if (!lastPoolData) { body.innerHTML = '<div class="empty-note">Loading live pool order…</div>'; return; }
+    const cfg = lastPoolData.config || {};
+    const excludedSet = new Set(Array.isArray(cfg.excluded) ? cfg.excluded : []);
+    const poolEntries = Object.entries(lastPoolData.pools || {});
+    if (cnt) cnt.textContent = `${poolEntries.length} pool${poolEntries.length === 1 ? '' : 's'} · ${excludedSet.size} excluded · ${cfg.manualSafetyMultiplier ?? 2}× manual reserve`;
+    if (!poolEntries.length) { body.innerHTML = '<div class="empty-note">No model with strategy: "pool" configured yet.</div>'; return; }
+    const html = poolEntries.map(([pid, rows]) => {
+      const trs = rows.map((r, i) => {
+        const stateLabel = r.excluded ? 'EXCLUDED' : r.admitted ? 'READY' : (r.skipReason || 'FULL');
+        const stateCls = r.excluded ? 'deprecated' : r.admitted ? 'active' : 'rate-limited';
+        const tpmTxt = r.tpmCap ? `${Number(r.tpmHeadroom || 0).toLocaleString()} / ${Number(r.tpmCap).toLocaleString()}` : '—';
+        const spareTxt = r.cap != null ? `${r.spare}/${r.cap}${r.manualRatePerMin > 0 ? ` (${r.manualRatePerMin}/m)` : ''}` : '∞';
+        const concTxt = r.maxConcurrent ? `${r.inFlight}/${r.maxConcurrent}` : `${r.inFlight}`;
+        const latTxt = r.ewmaLatencyMs ? `${Math.round(r.ewmaLatencyMs)}ms` : '—';
+        return `<tr>
+          <td>#${i + 1}</td>
+          <td>${providerModelBadge(r.provider, r.model)}<span class="copyable" data-copy="${escapeHtml(r.model)}">${escapeHtml(r.provider + '/' + r.model)}</span></td>
+          <td><span class="badge ${stateCls}">${escapeHtml(stateLabel)}</span></td>
+          <td style="font-family:var(--font-mono);">${r.eligible ? escapeHtml(String(r.score)) : '—'}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml(concTxt)}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml(tpmTxt)}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml(spareTxt)}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml((r.p95Margin * 100).toFixed(0) + '%')}</td>
+          <td style="font-family:var(--font-mono);">${escapeHtml(latTxt)}</td>
+          <td><button type="button" class="btn-secondary pool-excl-btn" style="padding:2px 8px;font-size:11px;" data-pool-key="${escapeHtml(r.key)}" data-pool-excl="${r.excluded ? '0' : '1'}">${r.excluded ? 'Allow' : 'Exclude'}</button></td>
+        </tr>`;
+      }).join('');
+      return `<div style="margin-bottom:10px;">
+        <div style="font-weight:600;margin-bottom:6px;font-family:var(--font-mono);">${escapeHtml(pid)} <span style="color:var(--text-faint);font-weight:400;font-size:11px;">(live sample: 1,000 tok · tools=true · text-only; image calls auto-filter non-vision hops)</span></div>
+        <div style="overflow-x:auto;"><table class="usage-table" style="width:100%;"><thead><tr><th>Live</th><th>Hop</th><th>State</th><th>Score</th><th>In-flight</th><th>TPM room</th><th>Spare</th><th>Margin</th><th>EWMA</th><th>Hands off</th></tr></thead><tbody>${trs}</tbody></table></div>
+      </div>`;
+    }).join('');
+    body.innerHTML = html;
+    $$('.pool-excl-btn').forEach(btn => btn.addEventListener('click', async () => {
+      const key = btn.getAttribute('data-pool-key');
+      const excluded = btn.getAttribute('data-pool-excl') === '1';
+      btn.disabled = true;
+      try {
+        await api('/admin/api/pool/exclude', { method: 'POST', body: { key, excluded } });
+        await loadPool();
+      } catch (err) {
+        alert('Could not update pool exclude list: ' + err.message);
+        btn.disabled = false;
+      }
+    }));
+  }
+  async function loadPool() {
+    if (USER_MODE) return;
+    try {
+      lastPoolData = await api('/admin/api/pool');
+      renderExpiringBar();
+      renderPoolPanel();
+      if (currentModels && Object.keys(currentModels).length) renderProviders(currentModels, lastRenderUsageIndex);
+    } catch (_) {}
+  }
+  const poolRefBtn = $('#pool-refresh-btn');
+  if (poolRefBtn) poolRefBtn.addEventListener('click', loadPool);
 
   function renderUsage(usage) {
     const cards = [];
@@ -6214,6 +6297,8 @@
     } else if (prevRb) {
       out.global.resetBump = { ...prevRb };
     }
+    const prevPool = (defaultsData && defaultsData.saved && defaultsData.saved.global && defaultsData.saved.global.pool) || null;
+    if (prevPool) out.global.pool = { ...prevPool };
     return out;
   }
   async function loadDefaults() {
@@ -6266,6 +6351,7 @@
     renderUsage(usageRes);
     await loadUserActivity();
     await loadLogs(true);
+    loadPool();
     loadLimitsStatus();
     loadDefaults();
     if ($('#log-auto-refresh').checked) startLogAutoRefresh();
