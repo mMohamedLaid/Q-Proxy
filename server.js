@@ -7168,6 +7168,7 @@ app.post('/admin/api/reasoning-schemas', requireAdmin, async (req, res) => {
 app.delete('/admin/api/reasoning-schemas/:id', requireAdmin, async (req, res) => {
   const id = req.params.id;
   if (isReservedKey(id) || !Object.prototype.hasOwnProperty.call(REASONING_SCHEMAS, id)) return res.status(404).json({ error: { message: `Unknown reasoning schema "${id}".`, type: 'invalid_request_error', code: 404 } });
+  if (id === 'thinking-and-effort' || id === 'raw') return res.status(400).json({ error: { message: `Built-in schema "${id}" cannot be deleted.`, type: 'invalid_request_error', code: 400 } });
   // Do not delete a schema while any configured hop still references it.
   for (const entry of Object.values(MODEL_MAPPING)) {
     let hop = entry;

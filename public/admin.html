@@ -4962,6 +4962,8 @@
         : id === 'raw'
           ? '<span class="badge tier-budgeted" style="margin-left:6px;">Intermediate override</span>'
           : '';
+      const isCore = id === 'thinking-and-effort' || id === 'raw';
+      const delBtn = isCore ? '' : `<button type="button" class="hop-mini-btn remove schema-del-btn" data-id="${escapeHtml(id)}" title="Delete custom schema">Remove</button>`;
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
         <div>
@@ -4971,7 +4973,7 @@
         <div style="display:flex;gap:6px;flex-shrink:0;">
           <button type="button" class="btn-secondary schema-edit-btn" data-id="${escapeHtml(id)}">Edit</button>
           <button type="button" class="btn-secondary schema-dup-btn" data-id="${escapeHtml(id)}">Duplicate</button>
-          <button type="button" class="hop-mini-btn remove schema-del-btn" data-id="${escapeHtml(id)}" title="Delete">✕</button>
+          ${delBtn}
         </div>
       </div>`;
     }).join('');
