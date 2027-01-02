@@ -677,6 +677,8 @@ async function main() {
     }
 
     // ── smart waiting: how long an attempt may sit (the "[patience]" line appears only when it differs from 5 min) ──
+    // Disable reset-bump during smart-wait & skip-hop assertions so runs between 21:00–00:00 UTC stay deterministic.
+    await (await fetch(BASE + '/admin/api/defaults', { method: 'PUT', headers: adminH, body: JSON.stringify({ providers: {}, global: { resetBump: { enabled: false } } }) })).text();
     setScenario({ mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} } });
     const patienceOf = async (id, entry) => { await addScratch(id, entry); mark = serverLog.length; await (await chat({ model: id, messages: [{ role: 'user', content: 'hi' }] })).text(); await sleep(100); const t = serverLog.slice(mark); await delScratch(id); return t; };
     const orHop = { model: 'google/gemma-4-31b-it:free', provider: 'openrouter', status: 'active', limitType: 'rate-limited' };
@@ -724,6 +726,7 @@ async function main() {
       r = await fetch(BASE + '/admin/api/skip-hop', { method: 'POST', headers: adminH, body: JSON.stringify({ rid: 'nope' }) });
       check('skip hop: unknown request id -> 404', r.status === 404); await r.text();
       await delScratch('zz-skip1');
+      await (await fetch(BASE + '/admin/api/defaults', { method: 'PUT', headers: adminH, body: JSON.stringify({ providers: {}, global: {} }) })).text();
       setScenario({ mode: 'nonstream', json: { choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: {} } });
     }
 
@@ -1892,6 +1895,137 @@ async function main() {
       const delOk = await fetch(BASE + '/admin/api/providers/zz-local', { method: 'DELETE', headers: admin2 });
       await delOk.text();
       check('custom providers: delete succeeds after removing referencing model', delOk.status === 200, String(delOk.status));
+    }
+
+    // ── Locked aliases (aliasOf + lockedParams + stripClientReasoning) ──
+    {
+      const adminA = { 'Content-Type': 'application/json', 'X-Admin-Key': 'adminkey' };
+      const postA = (body) => fetch(BASE + '/admin/api/models', { method: 'POST', headers: adminA, body: JSON.stringify(body) });
+
+      // Missing target rejected (400)
+      const missRes = await postA({ id: 'zz-alias-miss', entry: { aliasOf: 'does-not-exist-xyz' } });
+      await missRes.text();
+      check('aliases: missing target rejected (400)', missRes.status === 400, String(missRes.status));
+
+      // Self-cycle rejected (400)
+      const cycRes = await postA({ id: 'zz-alias-self', entry: { aliasOf: 'zz-alias-self' } });
+      await cycRes.text();
+      check('aliases: self-cycle rejected (400)', cycRes.status === 400, String(cycRes.status));
+
+      // Invalid lockedParams rejected (400)
+      const badLpRes = await postA({ id: 'zz-alias-badlp', entry: { aliasOf: 'gemma-4-31b-nv', lockedParams: { temperature: 9 } } });
+      await badLpRes.text();
+      check('aliases: invalid lockedParams rejected (400)', badLpRes.status === 400, String(badLpRes.status));
+
+      // Create locked target base + alias with thinking ON, effort high, max_tokens floor 16000, temp 0.25
+      const baseAdd = await postA({
+        id: 'zz-alias-base',
+        entry: {
+          model: 'test/alias-base',
+          provider: 'nvidia',
+          status: 'active',
+          poolType: 'unlimited',
+          info: { context: 128000, maxOutput: 32000, input: ['text', 'image'], output: ['text'], tools: true, reasoning: true },
+          reasoningSchema: 'thinking-and-effort',
+          reasoning: { thinking_toggle: false, reasoning_effort: 'low' },
+          reasoningFieldEnabled: { thinking_toggle: true, reasoning_effort: true },
+          reasoningFieldKeys: { thinking_toggle: 'enable_thinking', reasoning_effort: 'reasoning_effort' },
+          reasoningFieldTransport: { thinking_toggle: 'chat_template_kwargs', reasoning_effort: 'chat_template_kwargs' },
+          reasoningFieldOptions: { reasoning_effort: ['low', 'medium', 'high'] },
+        }
+      });
+      await baseAdd.text();
+      check('aliases: base model created', baseAdd.status === 200, String(baseAdd.status));
+
+      const alAdd = await postA({
+        id: 'zz-alias-think',
+        entry: {
+          aliasOf: 'zz-alias-base',
+          lockedParams: { thinking: true, effort: 'high', max_tokens: 16000, max_tokensMode: 'floor', temperature: 0.25 },
+          stripClientReasoning: true,
+        }
+      });
+      const alJson = await alAdd.json();
+      check('aliases: locked alias created without auto-probe', alAdd.status === 200 && alJson.autoProbeQueued === false, JSON.stringify({ s: alAdd.status, p: alJson.autoProbeQueued }));
+
+      // Mutual cycle A -> B -> A rejected (400)
+      const alB = await postA({ id: 'zz-alias-chain', entry: { aliasOf: 'zz-alias-think', lockedParams: { max_tokens: 4096, max_tokensMode: 'lock' } } });
+      await alB.text();
+      check('aliases: chained alias created', alB.status === 200, String(alB.status));
+      const mutCyc = await postA({ id: 'zz-alias-think', entry: { aliasOf: 'zz-alias-chain' } });
+      await mutCyc.text();
+      check('aliases: mutual cycle rejected (400)', mutCyc.status === 400, String(mutCyc.status));
+
+      // Deleting target referenced by alias is blocked (409)
+      const delBlock = await fetch(BASE + '/admin/api/models/zz-alias-base', { method: 'DELETE', headers: adminA });
+      await delBlock.text();
+      check('aliases: deleting referenced target blocked (409)', delBlock.status === 409, String(delBlock.status));
+
+      // /opencode.json inherits modalities/context/reasoning from target
+      const ocRes = await fetch(BASE + '/opencode.json', { headers: { Authorization: 'Bearer testkey' } });
+      const oc = await ocRes.json();
+      const ocAlias = oc?.provider?.['q-proxy']?.models?.['zz-alias-think'];
+      check('aliases: /opencode.json inherits context, modalities, and reasoning',
+        Boolean(ocAlias && ocAlias.limit?.context === 128000 && ocAlias.modalities?.input?.includes('image') && ocAlias.reasoning === true),
+        JSON.stringify(ocAlias));
+
+      // Chat call enforces lockedParams and strips client reasoning overrides
+      setScenario({ rules: [{ match: 'alias-base', json: { id: 'ok1', choices: [{ message: { role: 'assistant', content: 'alias-ok' }, finish_reason: 'stop' }] } }] });
+      if (fs.existsSync(SCEN + '.lastbody')) fs.unlinkSync(SCEN + '.lastbody');
+      const rFloor = await chat({
+        model: 'zz-alias-think',
+        messages: [{ role: 'user', content: 'hi' }],
+        max_tokens: 512,
+        temperature: 1.5,
+        reasoning_effort: 'low',
+        enable_thinking: false,
+        chat_template_kwargs: { enable_thinking: false, reasoning_effort: 'low' },
+      });
+      await rFloor.text();
+      const b1 = fs.existsSync(SCEN + '.lastbody') ? JSON.parse(fs.readFileSync(SCEN + '.lastbody', 'utf8')) : {};
+      check('aliases: enforces thinking ON, effort high, temp 0.25, max_tokens floor, strips client overrides',
+        rFloor.status === 200
+        && b1.chat_template_kwargs?.enable_thinking === true
+        && b1.chat_template_kwargs?.reasoning_effort === 'high'
+        && b1.reasoning_effort === undefined
+        && b1.enable_thinking === undefined
+        && b1.temperature === 0.25
+        && b1.max_tokens === 16000,
+        JSON.stringify(b1));
+
+      // max_tokensMode = 'lock' forces exact value even when client requests more
+      if (fs.existsSync(SCEN + '.lastbody')) fs.unlinkSync(SCEN + '.lastbody');
+      const rLock = await chat({ model: 'zz-alias-chain', messages: [{ role: 'user', content: 'hi' }], max_tokens: 64000 });
+      await rLock.text();
+      const b2 = fs.existsSync(SCEN + '.lastbody') ? JSON.parse(fs.readFileSync(SCEN + '.lastbody', 'utf8')) : {};
+      check('aliases: max_tokensMode=lock overrides larger client max_tokens',
+        rLock.status === 200 && b2.max_tokens === 4096 && b2.chat_template_kwargs?.reasoning_effort === 'high',
+        JSON.stringify(b2));
+
+      // thinking: false overrides reasoning in /opencode.json
+      const alOff = await postA({ id: 'zz-alias-off', entry: { aliasOf: 'zz-alias-base', lockedParams: { thinking: false }, stripClientReasoning: false } });
+      await alOff.text();
+      const ocOff = await (await fetch(BASE + '/opencode.json', { headers: { Authorization: 'Bearer testkey' } })).json();
+      check('aliases: thinking:false sets reasoning=false in /opencode.json',
+        ocOff?.provider?.['q-proxy']?.models?.['zz-alias-off']?.reasoning === false,
+        JSON.stringify(ocOff?.provider?.['q-proxy']?.models?.['zz-alias-off']));
+
+      // stripClientReasoning: false lets unlocked client effort pass through while keeping thinking:false lock
+      if (fs.existsSync(SCEN + '.lastbody')) fs.unlinkSync(SCEN + '.lastbody');
+      const rPass = await chat({ model: 'zz-alias-off', messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'medium' });
+      await rPass.text();
+      const b3 = fs.existsSync(SCEN + '.lastbody') ? JSON.parse(fs.readFileSync(SCEN + '.lastbody', 'utf8')) : {};
+      check('aliases: stripClientReasoning=false passes unlocked param while keeping locked thinking=false',
+        rPass.status === 200 && b3.chat_template_kwargs?.enable_thinking === false && b3.reasoning_effort === 'medium',
+        JSON.stringify(b3));
+
+      // Cleanup in leaf-first order
+      await (await fetch(BASE + '/admin/api/models/zz-alias-off', { method: 'DELETE', headers: adminA })).text();
+      await (await fetch(BASE + '/admin/api/models/zz-alias-chain', { method: 'DELETE', headers: adminA })).text();
+      await (await fetch(BASE + '/admin/api/models/zz-alias-think', { method: 'DELETE', headers: adminA })).text();
+      const delBaseOk = await fetch(BASE + '/admin/api/models/zz-alias-base', { method: 'DELETE', headers: adminA });
+      await delBaseOk.text();
+      check('aliases: target deletes cleanly after removing referencing aliases', delBaseOk.status === 200, String(delBaseOk.status));
     }
 
     // ── chat-route lockout + /budget (kept last: the lockout blocks this IP's chat calls) ──

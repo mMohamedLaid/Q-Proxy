@@ -560,6 +560,7 @@ function lookupModelsDev(provider, model) {
 function filteredModelsDevMeta() {
   const out = {};
   for (const entry of Object.values(MODEL_MAPPING || {})) {
+    if (!entry || entry.aliasOf) continue;
     let cur = entry;
     while (cur) {
       const m = lookupModelsDev(cur.provider, cur.model);
@@ -570,7 +571,17 @@ function filteredModelsDevMeta() {
   return out;
 }
 const MODEL_KIND_VALUES = new Set(['chat', 'stt', 'tts', 'music', 'classifier', 'embedding', 'image', 'video']);
-function inferModelKind(entry) {
+function inferModelKind(entry, mapping = MODEL_MAPPING) {
+  if (!entry) return 'chat';
+  const seen = new Set();
+  let cur = entry;
+  let depth = 0;
+  while (cur && typeof cur.aliasOf === 'string' && cur.aliasOf.trim() && depth++ < 10) {
+    if (seen.has(cur.aliasOf)) break;
+    seen.add(cur.aliasOf);
+    cur = safeModelEntry(mapping, cur.aliasOf.trim());
+  }
+  entry = cur;
   if (!entry) return 'chat';
   if (typeof entry.kind === 'string' && MODEL_KIND_VALUES.has(entry.kind)) return entry.kind;
   const md = lookupModelsDev(entry.provider, entry.model);
@@ -2095,6 +2106,7 @@ const USAGE_COUNTS_FLUSH_MS = 5 * 60 * 1000;
 function hopWarnKey(provider, model) { return `${provider}|${provider === 'google' ? normalizeGoogleModelId(model) : model}`; }
 function forEachHop(cb) {
   for (const [id, entry] of Object.entries(MODEL_MAPPING)) {
+    if (!entry || entry.aliasOf) continue;
     let i = 0;
     for (let hop = entry; hop; hop = hop.fallback) cb(id, hop, i++);
   }
@@ -3590,11 +3602,178 @@ function trackSkip(provider, model, reason) {
 }
 
 // ============================================================
+// ALIASES (pointer entries with optional locked parameters)
+// ── An alias stores `{ aliasOf: "<targetId>", lockedParams?: {...},
+//    stripClientReasoning?: true|false, private?: [...], notes?: "" }`.
+//    It inherits hops, limits, and modalities live from its target
+//    with zero duplication or re-probing.
+// ============================================================
+const LOCKED_PARAM_KEYS = new Set(['thinking', 'effort', 'max_tokens', 'max_tokensMode', 'temperature']);
+const CLIENT_REASONING_KEYS = ['reasoning', 'reasoning_effort', 'thinking', 'enable_thinking'];
+const CTK_REASONING_KEYS = ['thinking', 'enable_thinking', 'reasoning', 'reasoning_effort', 'thinking_toggle', 'thinking_budget', 'reasoning_budget'];
+
+function validateLockedParams(lp) {
+  if (lp === undefined || lp === null) return null;
+  if (typeof lp !== 'object' || Array.isArray(lp)) return '"lockedParams" must be an object.';
+  for (const k of Object.keys(lp)) {
+    if (!LOCKED_PARAM_KEYS.has(k)) return `Unknown lockedParams field "${k}". Allowed: thinking, effort, max_tokens, max_tokensMode, temperature.`;
+  }
+  if (lp.thinking !== undefined && typeof lp.thinking !== 'boolean') return '"lockedParams.thinking" must be true or false.';
+  if (lp.effort !== undefined) {
+    if (typeof lp.effort !== 'string' || !lp.effort.trim() || lp.effort.trim().length > 40) {
+      return '"lockedParams.effort" must be a non-empty string (<= 40 chars).';
+    }
+    lp.effort = lp.effort.trim();
+  }
+  if (lp.max_tokens !== undefined) {
+    if (!Number.isInteger(lp.max_tokens) || lp.max_tokens < 1 || lp.max_tokens > 10000000) {
+      return '"lockedParams.max_tokens" must be a positive integer.';
+    }
+  }
+  if (lp.max_tokensMode !== undefined && lp.max_tokensMode !== 'lock' && lp.max_tokensMode !== 'floor') {
+    return '"lockedParams.max_tokensMode" must be "lock" or "floor".';
+  }
+  if (lp.temperature !== undefined && (typeof lp.temperature !== 'number' || !Number.isFinite(lp.temperature) || lp.temperature < 0 || lp.temperature > 2)) {
+    return '"lockedParams.temperature" must be a number between 0 and 2.';
+  }
+  return null;
+}
+
+function resolveAliasEntry(modelId, mapping = MODEL_MAPPING) {
+  const start = safeModelEntry(mapping, modelId);
+  if (!start || typeof start.aliasOf !== 'string' || !start.aliasOf.trim()) return null;
+  const seen = new Set([modelId]);
+  let curId = modelId;
+  let cur = start;
+  let mergedLocks = {};
+  let stripSet = false;
+  let stripClientReasoning = true;
+  let depth = 0;
+  while (cur && typeof cur.aliasOf === 'string' && cur.aliasOf.trim()) {
+    if (++depth > 10) {
+      const err = new Error(`Alias chain for "${modelId}" is too deep (>10).`);
+      err.response = { status: 400 };
+      throw err;
+    }
+    if (cur.lockedParams && typeof cur.lockedParams === 'object') {
+      // Outer alias wins over inner alias when both lock the same key.
+      mergedLocks = { ...cur.lockedParams, ...mergedLocks };
+    }
+    if (!stripSet && typeof cur.stripClientReasoning === 'boolean') {
+      stripClientReasoning = cur.stripClientReasoning;
+      stripSet = true;
+    }
+    const nextId = cur.aliasOf.trim();
+    if (seen.has(nextId)) {
+      const err = new Error(`Alias cycle detected: "${curId}" -> "${nextId}".`);
+      err.response = { status: 400 };
+      throw err;
+    }
+    const next = safeModelEntry(mapping, nextId);
+    if (!next) {
+      const err = new Error(`Alias "${curId}" points to missing model "${nextId}".`);
+      err.response = { status: 400 };
+      throw err;
+    }
+    seen.add(nextId);
+    curId = nextId;
+    cur = next;
+  }
+  return {
+    rootId: modelId,
+    targetId: curId,
+    targetEntry: cur,
+    lockedParams: mergedLocks,
+    stripClientReasoning,
+    aliasEntry: start,
+  };
+}
+
+function stripReasoningFieldsFromObject(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const out = { ...obj };
+  for (const k of CLIENT_REASONING_KEYS) delete out[k];
+  if (out.chat_template_kwargs && typeof out.chat_template_kwargs === 'object' && !Array.isArray(out.chat_template_kwargs)) {
+    const ctk = { ...out.chat_template_kwargs };
+    for (const k of CTK_REASONING_KEYS) delete ctk[k];
+    if (Object.keys(ctk).length) out.chat_template_kwargs = ctk;
+    else delete out.chat_template_kwargs;
+  }
+  return out;
+}
+
+function buildReasoningBodyWithLocks(providerConfig, lockedParams) {
+  const lp = lockedParams && typeof lockedParams === 'object' ? lockedParams : {};
+  const hasThink = typeof lp.thinking === 'boolean';
+  const hasEffort = typeof lp.effort === 'string' && lp.effort.trim().length > 0;
+  if (!hasThink && !hasEffort) return getReasoningBody(providerConfig);
+
+  const effHop = JSON.parse(JSON.stringify(providerConfig));
+  effHop.reasoningUseDefault = false;
+  if (effHop.reasoningLocks && typeof effHop.reasoningLocks === 'object') {
+    if (hasThink) delete effHop.reasoningLocks.thinking;
+    if (hasEffort) delete effHop.reasoningLocks.effort;
+  }
+  const schema = REASONING_SCHEMAS[effHop.reasoningSchema];
+  let handledThink = false;
+  let handledEffort = false;
+  if (schema && schema.fields && typeof schema.fields === 'object') {
+    effHop.reasoning = (effHop.reasoning && typeof effHop.reasoning === 'object') ? effHop.reasoning : {};
+    effHop.reasoningFieldEnabled = (effHop.reasoningFieldEnabled && typeof effHop.reasoningFieldEnabled === 'object') ? effHop.reasoningFieldEnabled : {};
+    const isThinkField = n => n === 'thinking_toggle' || n === 'enable_thinking';
+    const thinkFieldEntry = Object.entries(schema.fields).find(([n, f]) => f.type === 'boolean' && isThinkField(n));
+    const effortFieldEntry = Object.entries(schema.fields).find(([, f]) => f.type === 'select');
+
+    if (hasThink) {
+      if (thinkFieldEntry) {
+        const [tn] = thinkFieldEntry;
+        effHop.reasoningFieldEnabled[tn] = true;
+        effHop.reasoning[tn] = lp.thinking;
+        effHop.reasoningThinkingOff = !lp.thinking;
+        handledThink = true;
+        // Locking thinking OFF without an explicit effort lock suppresses conflicting effort fields.
+        if (!lp.thinking && !hasEffort && effortFieldEntry) {
+          effHop.reasoningFieldEnabled[effortFieldEntry[0]] = false;
+        }
+      } else if (effHop.reasoningOffValue) {
+        effHop.reasoningThinkingOff = !lp.thinking;
+        handledThink = true;
+      }
+    }
+    if (hasEffort && effortFieldEntry) {
+      const [en] = effortFieldEntry;
+      effHop.reasoningFieldEnabled[en] = true;
+      effHop.reasoning[en] = lp.effort.trim();
+      if (!hasThink) effHop.reasoningThinkingOff = false;
+      handledEffort = true;
+    }
+  }
+  const out = getReasoningBody(effHop) || {};
+  const putTarget = (out.chat_template_kwargs && typeof out.chat_template_kwargs === 'object')
+    ? out.chat_template_kwargs
+    : out;
+  if (hasThink && !handledThink) {
+    if (!lp.thinking && !hasEffort) {
+      delete out.reasoning_effort;
+      delete out.reasoning;
+      if (out.chat_template_kwargs) { delete out.chat_template_kwargs.reasoning_effort; delete out.chat_template_kwargs.reasoning; }
+    }
+    putTarget.enable_thinking = lp.thinking;
+  }
+  if (hasEffort && !handledEffort) {
+    putTarget.reasoning_effort = lp.effort.trim();
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+// ============================================================
 // MODEL CHAIN (walks the fallback linked list — primary hop, then
 // its `.fallback`, then that one's `.fallback`, etc.)
 // ============================================================
 function resolveModelChain(modelId, mapping = MODEL_MAPPING) {
-  const root = safeModelEntry(mapping, modelId);
+  const alias = resolveAliasEntry(modelId, mapping);
+  const effectiveId = alias ? alias.targetId : modelId;
+  const root = safeModelEntry(mapping, effectiveId);
   if (!root) return null;
   const hops = [];
   let cur = root;
@@ -3610,7 +3789,7 @@ function resolveModelChain(modelId, mapping = MODEL_MAPPING) {
   // Facts = does it have thinking / effort, locks, the off word, wire keys,
   // placement, option lists. Choices (the values, thinking on/off, use
   // default) always stay on the hop itself.
-  if (hops.length > 1) return hops.map(h => inheritReasoningFacts(h, modelId, mapping));
+  if (hops.length > 1) return hops.map(h => inheritReasoningFacts(h, effectiveId, mapping));
   return hops;
 }
 
@@ -4246,7 +4425,16 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
   const isAgentCall = Array.isArray(nimRequest.tools) && nimRequest.tools.length > 0;
   const estResetTokens = estimateInputTokens(nimRequest) + Math.min(clientRequestedTokens || 0, 2048);
   const reqMapping = opts.mapping || MODEL_MAPPING;
-  const rawEntry = reqMapping[modelId] || null;
+  let aliasInfo = null;
+  try { aliasInfo = resolveAliasEntry(modelId, reqMapping); }
+  catch (e) {
+    const err = new Error(`Could not resolve model "${modelId}": ${e.message}`);
+    err.response = { status: e.response?.status || 400 };
+    throw err;
+  }
+  const lockedParams = (aliasInfo && aliasInfo.lockedParams) || null;
+  const stripClientReasoning = aliasInfo ? (aliasInfo.stripClientReasoning !== false) : true;
+  const rawEntry = aliasInfo ? aliasInfo.targetEntry : (reqMapping[modelId] || null);
   const isPoolEntry = Boolean(rawEntry && rawEntry.strategy === 'pool');
   const callSource = (isPoolEntry || (rawEntry && rawEntry.custom)) ? 'pool' : 'manual';
   let providers;
@@ -4290,7 +4478,11 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
   for (let hopIdx = 0; hopIdx < providers.length; hopIdx++) {
     const providerConfig = providers[hopIdx];
     const isLastHop = hopIdx === providers.length - 1;
-    const hopMaxTokens = resolveHopMaxTokens(clientRequestedTokens, providerConfig, isAgentCall);
+    let hopMaxTokens = resolveHopMaxTokens(clientRequestedTokens, providerConfig, isAgentCall);
+    if (lockedParams && Number.isInteger(lockedParams.max_tokens) && lockedParams.max_tokens > 0) {
+      if (lockedParams.max_tokensMode === 'lock') hopMaxTokens = lockedParams.max_tokens;
+      else hopMaxTokens = Math.max(hopMaxTokens || 0, lockedParams.max_tokens);
+    }
     const hopReq = { ...nimRequest, max_tokens: hopMaxTokens };
     const hasLaterUsable = providers.slice(hopIdx + 1).some(n => {
       try { return hopHasRoomNow(n, nimRequest, clientRequestedTokens); } catch (_) { return false; }
@@ -4348,8 +4540,38 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
       }
     }
 
-    const extraBody = getReasoningBody(providerConfig);
-    let body = { ...hopReq, model: providerConfig.model, ...(extraBody || {}) };
+    const hasExplicitReasoningLock = Boolean(lockedParams && (typeof lockedParams.thinking === 'boolean' || (typeof lockedParams.effort === 'string' && lockedParams.effort.trim())));
+    const baseReq = (aliasInfo && stripClientReasoning) ? stripReasoningFieldsFromObject(hopReq) : hopReq;
+    let body = { ...baseReq, model: providerConfig.model };
+    const extraBody = hasExplicitReasoningLock
+      ? buildReasoningBodyWithLocks(providerConfig, lockedParams)
+      : getReasoningBody(providerConfig);
+    if (aliasInfo && !stripClientReasoning && opts.clientReasoning && typeof opts.clientReasoning === 'object') {
+      // Allow client reasoning params through only when the alias explicitly unchecked "Strip conflicting client reasoning params".
+      if (extraBody) Object.assign(body, extraBody);
+      for (const [ck, cv] of Object.entries(opts.clientReasoning)) {
+        if (ck === 'chat_template_kwargs' && cv && typeof cv === 'object' && !Array.isArray(cv)) {
+          body.chat_template_kwargs = { ...(body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object' ? body.chat_template_kwargs : {}), ...cv };
+        } else {
+          body[ck] = cv;
+        }
+      }
+      if (hasExplicitReasoningLock) {
+        const lockBody = buildReasoningBodyWithLocks(providerConfig, lockedParams) || {};
+        for (const [lk, lv] of Object.entries(lockBody)) {
+          if (lk === 'chat_template_kwargs' && lv && typeof lv === 'object' && !Array.isArray(lv)) {
+            body.chat_template_kwargs = { ...(body.chat_template_kwargs && typeof body.chat_template_kwargs === 'object' ? body.chat_template_kwargs : {}), ...lv };
+          } else {
+            body[lk] = lv;
+          }
+        }
+      }
+    } else if (extraBody) {
+      Object.assign(body, extraBody);
+    }
+    if (lockedParams && typeof lockedParams.temperature === 'number' && Number.isFinite(lockedParams.temperature)) {
+      body.temperature = lockedParams.temperature;
+    }
     if (providerConfig.provider === 'google') {
       body = translateFilesForGoogle(body);
     }
@@ -4811,14 +5033,28 @@ function standaloneEntryForHop(provider, model) {
   if (!provider || !model) return null;
   const canon = provider === 'google' ? normalizeGoogleModelId(model) : String(model).trim();
   for (const e of Object.values(MODEL_MAPPING || {})) {
-    if (!e || e.custom || e.fallback || e.strategy === 'pool') continue;
+    if (!e || e.aliasOf || e.custom || e.fallback || e.strategy === 'pool') continue;
     const ec = e.provider === 'google' ? normalizeGoogleModelId(e.model) : String(e.model || '').trim();
     if (e.provider === provider && ec === canon) return e;
   }
   return null;
 }
 
-function modelInfoFor(entry) {
+function modelInfoFor(entry, mapping = MODEL_MAPPING) {
+  let mergedLocks = {};
+  const seen = new Set();
+  let cur = entry;
+  let depth = 0;
+  while (cur && typeof cur.aliasOf === 'string' && cur.aliasOf.trim() && depth++ < 10) {
+    if (cur.lockedParams && typeof cur.lockedParams === 'object') {
+      mergedLocks = { ...cur.lockedParams, ...mergedLocks };
+    }
+    const tid = cur.aliasOf.trim();
+    if (seen.has(tid)) break;
+    seen.add(tid);
+    cur = safeModelEntry(mapping, tid);
+  }
+  entry = cur;
   const info = (entry && typeof entry.info === 'object' && entry.info) || {};
   const hops = [];
   for (let h = entry; h && hops.length < 20; h = h.fallback) hops.push(h);
@@ -4845,15 +5081,18 @@ function modelInfoFor(entry) {
     return null;
   })();
   const rawCtx = num(info.context) || num(soloInfo.context) || (lrTrimCap ? Math.min(lrTrimCap, num(lr?.context) || lrTrimCap) : (num(lr?.context) || derivedCtx || num(md?.context) || num(orm?.contextLength)));
+  const baseReasoning = typeof info.reasoning === 'boolean' ? info.reasoning : (typeof soloInfo.reasoning === 'boolean' ? soloInfo.reasoning : (first.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : false)))));
+  const baseMaxOut = num(info.maxOutput) || num(soloInfo.maxOutput) || num(lr?.maxOutput) || num(md?.maxOutput) || num(orm?.maxOut);
+  const lockedMax = Number.isInteger(mergedLocks.max_tokens) && mergedLocks.max_tokens > 0 && mergedLocks.max_tokensMode === 'lock' ? mergedLocks.max_tokens : null;
   return {
     context: rawCtx,
-    maxOutput: num(info.maxOutput) || num(soloInfo.maxOutput) || num(lr?.maxOutput) || num(md?.maxOutput) || num(orm?.maxOut),
+    maxOutput: lockedMax || baseMaxOut,
     // Verified standalone info.input beats third-party catalog metadata (e.g. overrides bogus models.dev video tags).
     input: list(info.input) || list(soloInfo.input) || list(lr?.input) || list(md?.input) || list(orm?.input),
     output: list(info.output) || list(soloInfo.output) || list(lr?.output) || list(md?.output) || list(orm?.output),
     ocrQuality: info.ocrQuality || soloInfo.ocrQuality || null,
     tools: typeof info.tools === 'boolean' ? info.tools : (typeof soloInfo.tools === 'boolean' ? soloInfo.tools : (first.tools === false ? false : (typeof lr?.tools === 'boolean' ? lr.tools : (typeof md?.tools === 'boolean' ? md.tools : (typeof orm?.tools === 'boolean' ? orm.tools : true))))),
-    reasoning: typeof info.reasoning === 'boolean' ? info.reasoning : (typeof soloInfo.reasoning === 'boolean' ? soloInfo.reasoning : (first.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : false))))),
+    reasoning: typeof mergedLocks.thinking === 'boolean' ? mergedLocks.thinking : baseReasoning,
   };
 }
 
@@ -4963,7 +5202,16 @@ app.post('/v1/chat/completions', async (req, res) => {
 
   try {
     const { model, messages, temperature, max_tokens, stream,
-            tools, tool_choice, parallel_tool_calls, response_format, stop } = req.body;
+            tools, tool_choice, parallel_tool_calls, response_format, stop,
+            reasoning, reasoning_effort, thinking, enable_thinking, chat_template_kwargs } = req.body;
+    const clientReasoning = {};
+    if (reasoning !== undefined) clientReasoning.reasoning = reasoning;
+    if (reasoning_effort !== undefined) clientReasoning.reasoning_effort = reasoning_effort;
+    if (thinking !== undefined) clientReasoning.thinking = thinking;
+    if (enable_thinking !== undefined) clientReasoning.enable_thinking = enable_thinking;
+    if (chat_template_kwargs !== undefined && chat_template_kwargs && typeof chat_template_kwargs === 'object' && !Array.isArray(chat_template_kwargs)) {
+      clientReasoning.chat_template_kwargs = chat_template_kwargs;
+    }
 
     // Shape-check before touching the body — a missing messages array used to
     // fall through to messages.forEach and die as a 500 TypeError.
@@ -5129,6 +5377,7 @@ app.post('/v1/chat/completions', async (req, res) => {
       // (only the try already in flight is allowed to finish); a first try on this hop may still start if the hop can finish.
       clientGone: (pc, afterTry) => clientGone || stopped || (detached && (afterTry || !canFinishAfterDisconnect(pc || currentHopCfg))), signal: abortCtl.signal, rid, user: userName,
       clientRequestedTokens,
+      clientReasoning: Object.keys(clientReasoning).length ? clientReasoning : null,
       mapping: ownBundle ? Object.assign(Object.create(null), MODEL_MAPPING, { [model]: ownBundle }) : null,
       onHop: (pc) => { currentHop = hopLabel(pc); currentHopCfg = pc; },
       onAttempt: (ctl, info) => { attemptCtlNow = ctl; attemptInfo = info; skipFlag = false; },
@@ -5825,9 +6074,31 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     return res.status(400).json({ error: { message: 'Body must include an "entry" object.', type: 'invalid_request_error', code: 400 } });
   }
-  const shapeError = validateHopShape(entry);
-  if (shapeError) {
-    return res.status(400).json({ error: { message: shapeError, type: 'invalid_request_error', code: 400 } });
+  const isAlias = entry.aliasOf !== undefined;
+  if (isAlias) {
+    if (typeof entry.aliasOf !== 'string' || !entry.aliasOf.trim() || isReservedKey(entry.aliasOf.trim())) {
+      return res.status(400).json({ error: { message: '"aliasOf" must be a non-empty valid model id.', type: 'invalid_request_error', code: 400 } });
+    }
+    if (entry.model !== undefined || entry.provider !== undefined || entry.fallback !== undefined) {
+      return res.status(400).json({ error: { message: 'Alias entries cannot also define "model", "provider", or "fallback".', type: 'invalid_request_error', code: 400 } });
+    }
+    const lpErr = validateLockedParams(entry.lockedParams);
+    if (lpErr) return res.status(400).json({ error: { message: lpErr, type: 'invalid_request_error', code: 400 } });
+    if (entry.stripClientReasoning !== undefined && typeof entry.stripClientReasoning !== 'boolean') {
+      return res.status(400).json({ error: { message: '"stripClientReasoning" must be a boolean.', type: 'invalid_request_error', code: 400 } });
+    }
+    if (entry.notes !== undefined && typeof entry.notes !== 'string') {
+      return res.status(400).json({ error: { message: '"notes" must be a string.', type: 'invalid_request_error', code: 400 } });
+    }
+    entry.aliasOf = entry.aliasOf.trim();
+    if (entry.lockedParams && !Object.keys(entry.lockedParams).length) delete entry.lockedParams;
+    if (entry.notes !== undefined && !entry.notes.trim()) delete entry.notes;
+    else if (entry.notes) entry.notes = entry.notes.trim();
+  } else {
+    const shapeError = validateHopShape(entry);
+    if (shapeError) {
+      return res.status(400).json({ error: { message: shapeError, type: 'invalid_request_error', code: 400 } });
+    }
   }
   if (entry.info !== undefined) {
     const i = entry.info, okList = (v) => v === undefined || (Array.isArray(v) && v.every(x => typeof x === 'string'));
@@ -5854,6 +6125,10 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
     if (safeModelEntry(MODEL_MAPPING, id)) {
       return res.status(409).json({ error: { message: `Can't rename to "${id}" — that id already exists as a different model.`, type: 'conflict_error', code: 409 } });
     }
+    const refBy = Object.entries(MODEL_MAPPING).filter(([mid, e]) => mid !== previousId && e && e.aliasOf === previousId).map(([mid]) => mid);
+    if (refBy.length) {
+      return res.status(409).json({ error: { message: `Can't rename "${previousId}" — alias(es) still point to it: ${refBy.join(', ')}. Update or remove them first.`, type: 'conflict_error', code: 409 } });
+    }
   }
 
   // Validate the whole reference graph (existence + no cycles) BEFORE
@@ -5865,6 +6140,7 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
   if (isRename) delete scratch[previousId];
   scratch[id] = entry;
   try {
+    if (isAlias) resolveAliasEntry(id, scratch);
     resolveModelChain(id, scratch);
   } catch (e) {
     return res.status(400).json({ error: { message: `Invalid reference chain: ${e.message}`, type: 'invalid_request_error', code: 400 } });
@@ -5874,7 +6150,7 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
   const prevOld = isRename ? safeModelEntry(MODEL_MAPPING, previousId) : null;
   if (isRename) delete MODEL_MAPPING[previousId];
   MODEL_MAPPING[id] = entry;
-  const createdStandalone = entry.custom ? ensureStandaloneEntries(entry, MODEL_MAPPING) : [];
+  const createdStandalone = (!isAlias && entry.custom) ? ensureStandaloneEntries(entry, MODEL_MAPPING) : [];
   let sync;
   try {
     sync = await saveModels(MODEL_MAPPING, isRename
@@ -5888,7 +6164,7 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
   }
   const soloNote = createdStandalone.length ? ` — auto-created standalone: ${createdStandalone.map(c => c.id).join(', ')}` : '';
   log('INFO', `[admin] ${isRename ? `renamed "${previousId}" to "${id}"` : `upserted model "${id}"`}${soloNote}${sync.ok ? ' (synced to GitHub)' : ''}`);
-  const shouldAutoProbe = !prevTarget && !isRename && !entry.custom && !entry.fallback && entry.strategy !== 'pool'
+  const shouldAutoProbe = !isAlias && !prevTarget && !isRename && !entry.custom && !entry.fallback && entry.strategy !== 'pool'
     && req.body?.autoProbe !== false && !process.env.QP_NO_AUTO_PROBE;
   const autoProbeQueued = shouldAutoProbe ? queueAutoProbe(id, { reason: 'model-add' }) : false;
   res.json({ ok: true, id, entry, renamedFrom: isRename ? previousId : null, createdStandalone, autoProbeQueued, githubSync: sync });
@@ -5899,6 +6175,10 @@ app.delete('/admin/api/models/:id', requireAdmin, async (req, res) => {
   const prevTarget = safeModelEntry(MODEL_MAPPING, id);
   if (!prevTarget) {
     return res.status(404).json({ error: { message: `No model "${id}"`, type: 'invalid_request_error', code: 404 } });
+  }
+  const refBy = Object.entries(MODEL_MAPPING).filter(([mid, e]) => mid !== id && e && e.aliasOf === id).map(([mid]) => mid);
+  if (refBy.length) {
+    return res.status(409).json({ error: { message: `Can't delete "${id}" — alias(es) still point to it: ${refBy.join(', ')}. Update or remove them first.`, type: 'conflict_error', code: 409 } });
   }
   delete MODEL_MAPPING[id];
   let sync;
@@ -6234,7 +6514,7 @@ function appendHopToPool(poolId, entry, poolPriority) {
 }
 function queueAutoProbe(id, opts = {}) {
   const entry = safeModelEntry(MODEL_MAPPING, id);
-  if (!entry || entry.custom || entry.fallback || entry.strategy === 'pool') return false;
+  if (!entry || entry.aliasOf || entry.custom || entry.fallback || entry.strategy === 'pool') return false;
   if (PROBE_STATUS.get(id)?.state === 'running') return false;
   const cls = classifyHop(entry);
   if (entry.status && entry.status !== 'active') {
@@ -7820,7 +8100,7 @@ function ensureStandaloneEntries(bundleEntry, mapping) {
   const keyOf = (provider, model) => `${provider}|${provider === 'google' ? normalizeGoogleModelId(model) : String(model).trim()}`;
   const soloKeys = new Set();
   for (const e of Object.values(mapping)) {
-    if (e && !e.custom && !e.fallback && e.provider && e.model) {
+    if (e && !e.aliasOf && !e.custom && !e.fallback && e.provider && e.model) {
       soloKeys.add(keyOf(e.provider, e.model));
     }
   }

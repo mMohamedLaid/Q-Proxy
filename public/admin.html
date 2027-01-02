@@ -137,7 +137,7 @@
   .view-as { height: 32px; font-size: 12.5px; }
   #view-as-banner { background: var(--surface); border: 1px solid rgba(79,209,197,.45); border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 12.5px; box-shadow: var(--highlight); }
   /* "View as <user>": hide everything that edits, and every panel that is the Admin's alone */
-  body.viewing-user :is(.edit-btn, .test-hop-btn, .del-btn, .sync-btn, .sync-api-btn, .sync-item-btn, #add-form-toggle, #add-model-panel, .admin-only) { display: none !important; }
+  body.viewing-user :is(.edit-btn, .test-hop-btn, .del-btn, .sync-btn, .sync-api-btn, .sync-item-btn, #add-form-actions, #add-model-panel, .admin-only) { display: none !important; }
   header.top .meta { color: var(--text-faint); font-size: 12px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
   /* ---------- Summary stat row ---------- */
@@ -804,12 +804,19 @@
   .log-tz-note { font-size: 11px; color: var(--text-faint); }
   .logs-empty { padding: 24px; text-align: center; color: var(--text-faint); }
 
-  /* ---------- Add model form ---------- */
-  #add-form-toggle {
+  /* ---------- Add model / alias / bundle form ---------- */
+  #add-form-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .add-form-split-btn {
     background: var(--surface); border: 1px dashed var(--border); color: var(--text-dim);
-    border-radius: 10px; padding: 12px; width: 100%; cursor: pointer; text-align: left; font-size: 13px;
+    border-radius: 10px; padding: 12px 16px; flex: 1 1 200px; cursor: pointer; text-align: left; font-size: 13px;
   }
-  #add-form-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  .add-form-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .form-mode-tabs { display: inline-flex; gap: 6px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; margin-bottom: 14px; }
+  .form-mode-tab { background: transparent; border: 1px solid transparent; color: var(--text-dim); border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; font-weight: 500; }
+  .form-mode-tab.active { background: var(--surface); border-color: var(--accent); color: var(--accent); }
+  .alias-soft-grey { opacity: 0.6; transition: opacity .15s var(--ease); }
+  .alias-lock-chip { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); background: rgba(79,209,197,.08); border: 1px solid rgba(79,209,197,.25); border-radius: 999px; padding: 1px 7px; }
+  .alias-paste-box { background: var(--bg); border: 1px dashed var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
   #add-model-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
   .form-grid-basic { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
@@ -1252,7 +1259,10 @@
   </section>
 
   <section class="admin-only">
-    <button id="add-form-toggle">+ Add a model</button>
+    <div id="add-form-actions">
+      <button type="button" class="add-form-split-btn" id="new-model-btn">+ New model</button>
+      <button type="button" class="add-form-split-btn" id="new-bundle-btn">+ New bundle</button>
+    </div>
     <div id="add-model-panel" hidden></div>
   </section>
 </div>
@@ -1548,8 +1558,53 @@
     return Math.floor(s / 86400) + 'd ago';
   }
 
+  // ---------- alias resolution helper ----------
+  function resolveAliasClient(entry, models = currentModels) {
+    if (!entry || typeof entry.aliasOf !== 'string' || !entry.aliasOf.trim()) return null;
+    const seen = new Set();
+    let cur = entry;
+    let targetId = '';
+    let mergedLocks = {};
+    let stripSet = false;
+    let stripClientReasoning = true;
+    let depth = 0;
+    while (cur && typeof cur.aliasOf === 'string' && cur.aliasOf.trim() && depth++ < 10) {
+      if (cur.lockedParams && typeof cur.lockedParams === 'object') {
+        mergedLocks = { ...cur.lockedParams, ...mergedLocks };
+      }
+      if (!stripSet && typeof cur.stripClientReasoning === 'boolean') {
+        stripClientReasoning = cur.stripClientReasoning;
+        stripSet = true;
+      }
+      const nextId = cur.aliasOf.trim();
+      if (seen.has(nextId)) break;
+      seen.add(nextId);
+      targetId = nextId;
+      cur = (models && Object.prototype.hasOwnProperty.call(models, nextId)) ? models[nextId] : null;
+    }
+    return { targetId, targetEntry: cur || null, lockedParams: mergedLocks, stripClientReasoning };
+  }
+
+  function aliasLockChips(entry) {
+    const lp = (entry && entry.lockedParams && typeof entry.lockedParams === 'object') ? entry.lockedParams : {};
+    const chips = [];
+    if (lp.thinking === true) chips.push('🔒 think:on');
+    else if (lp.thinking === false) chips.push('🔒 think:off');
+    if (lp.effort) chips.push(`🔒 effort:${lp.effort}`);
+    if (Number.isInteger(lp.max_tokens) && lp.max_tokens > 0) {
+      chips.push(`🔒 max_tok${lp.max_tokensMode === 'lock' ? '=' : '≥'}${lp.max_tokens}`);
+    }
+    if (typeof lp.temperature === 'number' && Number.isFinite(lp.temperature)) {
+      chips.push(`🔒 temp=${lp.temperature}`);
+    }
+    if (entry && entry.stripClientReasoning === false) chips.push('client-reasoning:pass');
+    return chips;
+  }
+
   // ---------- collect every hop of every model, flattened, for usage lookups ----------
   function flattenHops(entry) {
+    const al = resolveAliasClient(entry);
+    if (al) entry = al.targetEntry;
     const hops = [];
     let hop = entry;
     while (hop) { hops.push(hop); hop = hop.fallback; }
@@ -1669,19 +1724,27 @@
     return lastModelsDevMeta[`${provider}|${clean}`] || lastModelsDevMeta[`${provider}|${clean.toLowerCase()}`] || (provider === 'amd' ? lastModelsDevMeta[`${provider}|${clean.replace(/-\d{4}$/, '')}`] : null) || null;
   }
   function modelCapsClient(entry) {
+    const al = resolveAliasClient(entry);
+    const mergedLocks = al ? al.lockedParams : null;
+    if (al && al.targetEntry) entry = al.targetEntry;
+    if (!entry) return { context: 0, maxOutput: 0, input: null, output: null, tools: null, reasoning: null, type: '', desc: '' };
     const info = (entry && typeof entry.info === 'object' && entry.info) || {};
     const md = lookupModelsDevClient(entry.provider, entry.model);
     const lr = entry.provider === 'literouter' ? (lastLiterouterMeta && lastLiterouterMeta[entry.model]) : null;
     const orm = entry.provider === 'openrouter' ? (lastOpenRouterMeta && lastOpenRouterMeta[entry.model]) : null;
     const context = Number(info.context) || Number(lr?.context) || Number(md?.context) || Number(orm?.contextLength) || 0;
-    const maxOutput = Number(info.maxOutput) || Number(lr?.maxOutput) || Number(md?.maxOutput) || Number(orm?.maxOut) || 0;
+    const baseMaxOutput = Number(info.maxOutput) || Number(lr?.maxOutput) || Number(md?.maxOutput) || Number(orm?.maxOut) || 0;
+    const maxOutput = (mergedLocks && Number.isInteger(mergedLocks.max_tokens) && mergedLocks.max_tokens > 0 && mergedLocks.max_tokensMode === 'lock') ? mergedLocks.max_tokens : baseMaxOutput;
     const input = Array.isArray(info.input) ? info.input : (Array.isArray(lr?.input) ? lr.input : (Array.isArray(md?.input) ? md.input : (Array.isArray(orm?.input) ? orm.input : null)));
     const output = Array.isArray(info.output) ? info.output : (Array.isArray(lr?.output) ? lr.output : (Array.isArray(md?.output) ? md.output : (Array.isArray(orm?.output) ? orm.output : null)));
     const tools = typeof info.tools === 'boolean' ? info.tools : (entry.tools === false ? false : (typeof lr?.tools === 'boolean' ? lr.tools : (typeof md?.tools === 'boolean' ? md.tools : (typeof orm?.tools === 'boolean' ? orm.tools : null))));
-    const reasoning = typeof info.reasoning === 'boolean' ? info.reasoning : (entry.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : null))));
+    const baseReasoning = typeof info.reasoning === 'boolean' ? info.reasoning : (entry.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : null))));
+    const reasoning = (mergedLocks && typeof mergedLocks.thinking === 'boolean') ? mergedLocks.thinking : baseReasoning;
     return { context, maxOutput, input, output, tools, reasoning, type: lr?.type || md?.type || '', desc: md?.desc || '' };
   }
   function inferKindClient(entry) {
+    const al = resolveAliasClient(entry);
+    if (al) entry = al.targetEntry;
     if (!entry) return 'chat';
     if (entry.kind && MODEL_KIND_LABELS[entry.kind]) return entry.kind;
     const caps = modelCapsClient(entry);
@@ -1812,6 +1875,8 @@
     const hops = flattenHops(entry);
     const parts = [
       id,
+      entry.aliasOf || '',
+      entry.aliasOf ? 'alias' : '',
       entry.provider,
       entry.status,
       entry.poolType || entry.limitType,
@@ -2820,6 +2885,38 @@
   function renderModelCard(item, focusProvider) {
     const id = item.id;
     const entry = item.entry;
+    const isAlias = typeof entry.aliasOf === 'string' && entry.aliasOf.trim().length > 0;
+    if (isAlias) {
+      const al = resolveAliasClient(entry);
+      const tgt = al && al.targetEntry;
+      const hops = flattenHops(entry);
+      const lead = hops[0] || {};
+      const lockChips = aliasLockChips(entry);
+      const notesLine = entry.notes ? `<div class="model-notes">${escapeHtml(entry.notes)}</div>` : '';
+      const privBadge = (Array.isArray(entry.private) && entry.private.length)
+        ? `<span class="badge rate-limited" title="Only these users (and the Admin) can see and call this alias">🔒 private: ${escapeHtml(entry.private.join(', '))}</span>`
+        : '';
+      const broken = !tgt;
+      return `<div class="model-card" data-id="${escapeHtml(id)}">
+        <div class="model-card-top">
+          <span class="model-id copyable" data-copy="${escapeHtml(id)}" title="Click to copy">${escapeHtml(id)}</span>
+          ${tgt ? renderCapIcons(entry, item.kind) : ''}
+          <span class="badge ${broken ? 'broken' : 'active'}" title="Locked parameter alias pointing to ${escapeHtml(entry.aliasOf)}">↗ alias → ${escapeHtml(entry.aliasOf)}</span>
+          ${lockChips.map(c => `<span class="alias-lock-chip">${escapeHtml(c)}</span>`).join('')}
+          ${privBadge}
+          <span class="card-actions">
+            <button class="edit-btn" data-edit="${escapeHtml(id)}">Edit</button>
+            <button class="del-btn" data-del="${escapeHtml(id)}">Remove</button>
+          </span>
+        </div>
+        ${tgt ? `<div class="model-combo">${lead.provider ? providerModelBadge(lead.provider, lead.model) : ''}<span>Inherits from <strong class="copyable" data-copy="${escapeHtml(entry.aliasOf)}">${escapeHtml(entry.aliasOf)}</strong>${hops.length > 1 ? ` (${hops.length}-hop chain)` : ` · ${escapeHtml(PROVIDER_LABELS[lead.provider] || lead.provider)} • ${escapeHtml(lead.model || '')}`}</span></div>
+        <div class="model-meta">
+          ${modelContextLine(tgt) ? `<div class="model-meta-row"><span class="model-meta-k">Context</span><span class="model-meta-v">${escapeHtml(modelContextLine(tgt))}</span></div>` : ''}
+          ${renderCapsRow(entry)}
+        </div>` : `<div class="model-combo" style="color:var(--broken);">Target "${escapeHtml(entry.aliasOf)}" not found.</div>`}
+        ${notesLine}
+      </div>`;
+    }
     const hops = flattenHops(entry);
     const aggregate = hops.length > 1;   // the "#1 … → #2" chain and fallback rows only when there really are several hops
     const fallbackDepth = Math.max(0, hops.length - 1);
@@ -3008,17 +3105,23 @@
 
     const groups = {};
     filtered.forEach(item => {
-      if (item.entry.strategy === 'pool') {
+      const al = resolveAliasClient(item.entry);
+      const eff = al ? al.targetEntry : item.entry;
+      if (!eff) {
+        (groups.__custom__ = groups.__custom__ || []).push(item);
+        return;
+      }
+      if (eff.strategy === 'pool') {
         (groups.__pools__ = groups.__pools__ || []).push(item);
         return;
       }
-      if (item.entry.custom) {
+      if (eff.custom) {
         (groups.__custom__ = groups.__custom__ || []).push(item);
         if (!showBundlesInProviders) return;
       }
-      const provs = item.entry.custom
-        ? [...new Set(flattenHops(item.entry).map(h => h.provider).filter(Boolean))]
-        : [item.entry.provider];
+      const provs = eff.custom
+        ? [...new Set(flattenHops(eff).map(h => h.provider).filter(Boolean))]
+        : [eff.provider];
       provs.forEach(provider => {
         (groups[provider] = groups[provider] || []).push(item);
       });
@@ -3107,7 +3210,7 @@
       const items = sortModelItems(groups.__custom__ || []);
       $('#providers').innerHTML = `<div class="provider-group" data-provider="__custom__">
         <div class="provider-group-head"><span class="pname">🗂 Custom bundles <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></div>
-        <div class="model-cards">${items.map(item => renderModelCard(item)).join('') || '<div class="empty-note">No entries flagged as custom bundles yet — tick the box in the model form.</div>'}</div>
+        <div class="model-cards">${items.map(item => renderModelCard(item)).join('') || '<div class="empty-note">No custom bundles yet — click "+ New bundle" below to build one from existing standalone models.</div>'}</div>
       </div>`;
       bindModelCardEvents();
       applyCardCaps();
@@ -4880,6 +4983,8 @@
   let editingId = null; // null = adding new; string = editing that id (id locked)
   let editingPrivate = []; // top-level "private" list (user names) for the entry being edited
   let editingCustomFlag = false; // top-level "custom bundle" flag for the entry being edited
+  let formMode = 'model'; // 'model' | 'alias' | 'bundle'
+  let aliasState = null; // { aliasOf, thinking, effort, effortCustom, maxTokens, maxTokensMode, temperature, stripClientReasoning, notes, overrideLocks, pasteOpen, pasteText, pasteValues, pasteNote }
 
   function emptyHop() {
     return { model: '', provider: 'nvidia', reasoningSchema: '', reasoning: {}, reasoningFieldOptions: {}, reasoningFieldKeys: {}, reasoningFieldEnabled: {}, reasoningFieldTransport: {}, status: 'active', kind: '', poolType: 'unlimited', privacy: '', burnsOnFail: 'false', spendableOverride: false, notes: '', tpmLimit: '', dailyCap: '', rpm: '', tpm: '', rpd: '', maxTokens: '', tools: '', timeoutMs: '', freeUntil: '', deprecatedOn: '', deprecatedVerified: false, deprecatedReason: '', retryAsUnlimited: '', finishAfterDisconnect: '', maxConcurrent: '', idleTimeoutMs: '', basis: '' };
@@ -5561,19 +5666,133 @@
     return result;
   }
 
+  function emptyAliasState(targetId = '') {
+    return {
+      aliasOf: targetId || '',
+      thinking: '',
+      effort: '',
+      effortCustom: '',
+      maxTokens: '',
+      maxTokensMode: 'floor',
+      temperature: '',
+      stripClientReasoning: true,
+      notes: '',
+      overrideLocks: false,
+      pasteOpen: false,
+      pasteText: '',
+      pasteValues: '',
+      pasteNote: '',
+      autoLoading: false,
+    };
+  }
+
+  function aliasStateFromEntry(entry) {
+    const lp = (entry && entry.lockedParams && typeof entry.lockedParams === 'object') ? entry.lockedParams : {};
+    return {
+      aliasOf: (entry && entry.aliasOf) || '',
+      thinking: lp.thinking === true ? 'on' : (lp.thinking === false ? 'off' : ''),
+      effort: lp.effort || '',
+      effortCustom: '',
+      maxTokens: Number.isInteger(lp.max_tokens) ? String(lp.max_tokens) : '',
+      maxTokensMode: lp.max_tokensMode === 'lock' ? 'lock' : 'floor',
+      temperature: (typeof lp.temperature === 'number' && Number.isFinite(lp.temperature)) ? String(lp.temperature) : '',
+      stripClientReasoning: entry && entry.stripClientReasoning === false ? false : true,
+      notes: (entry && entry.notes) || '',
+      overrideLocks: false,
+      pasteOpen: false,
+      pasteText: '',
+      pasteValues: '',
+      pasteNote: '',
+      autoLoading: false,
+    };
+  }
+
+  function aliasTargetInfo(targetId) {
+    const target = targetId && currentModels ? safeTargetEntry(targetId) : null;
+    if (!target) return { target: null, leadHop: null, provider: '', effortOptions: [], softGrey: false, softGreyReason: '', pasteable: false, autoFetchNvidia: false, hasThinkLock: false, hasEffortLock: false };
+    const hops = flattenHops(target);
+    const leadHop = hops[0] || {};
+    const provider = leadHop.provider || '';
+    const schema = reasoningSchemas[leadHop.reasoningSchema] || null;
+    const effField = schema && schema.fields ? Object.entries(schema.fields).find(([, f]) => f.type === 'select') : null;
+    const opts = new Set();
+    if (effField) {
+      const [fn, fd] = effField;
+      const perHop = leadHop.reasoningFieldOptions && Array.isArray(leadHop.reasoningFieldOptions[fn]) ? leadHop.reasoningFieldOptions[fn] : [];
+      perHop.forEach(v => { if (v) opts.add(String(v)); });
+      if (Array.isArray(fd.defaultOptions)) fd.defaultOptions.forEach(v => { if (v) opts.add(String(v)); });
+      if (Array.isArray(fd.options)) fd.options.forEach(v => { if (v) opts.add(String(v)); });
+    }
+    if (leadHop.reasoningOffValue) opts.add(String(leadHop.reasoningOffValue));
+    const locks = (leadHop.reasoningLocks && typeof leadHop.reasoningLocks === 'object') ? leadHop.reasoningLocks : {};
+    const hasThinkLock = locks.thinking === 'always';
+    const hasEffortLock = Boolean(locks.effort);
+    let softGrey = false, softGreyReason = '';
+    if (provider === 'literouter') {
+      softGrey = true;
+      softGreyReason = 'Literouter usually bakes thinking/effort into separate model IDs — soft-greyed unless you override.';
+    } else if (provider === 'crowllm') {
+      softGrey = true;
+      softGreyReason = 'CrowLLM upstream effort controls vary / are unverified — soft-greyed unless you override.';
+    } else if (hasThinkLock || hasEffortLock) {
+      softGrey = true;
+      const bits = [];
+      if (hasThinkLock) bits.push('thinking is marked always-on');
+      if (hasEffortLock) bits.push(`effort is marked fixed (${locks.effort})`);
+      softGreyReason = `Target records ${bits.join(' and ')} — soft-greyed unless you override.`;
+    }
+    const pasteable = provider !== 'literouter' && provider !== 'crowllm' && Boolean(provider);
+    return {
+      target,
+      leadHop,
+      provider,
+      effortOptions: [...opts],
+      softGrey,
+      softGreyReason,
+      pasteable,
+      autoFetchNvidia: provider === 'nvidia',
+      hasThinkLock,
+      hasEffortLock,
+    };
+  }
+
+  function safeTargetEntry(id) {
+    if (!currentModels || !id || !Object.prototype.hasOwnProperty.call(currentModels, id)) return null;
+    return currentModels[id];
+  }
+
   function openForm(id, entry, opts) {
     editingId = id || null;
-    editingCustomFlag = Boolean(entry && entry.custom);
     editingPrivate = entry && Array.isArray(entry.private) ? entry.private.slice() : [];
-    hopState = entry ? flattenEntry(entry) : [emptyHop()];
-    const multiHop = hopState.length > 1;
-    hopState.forEach((h, idx) => { h._open = !multiHop || (opts && opts.testHop === idx); h._advOpen = false; });
-    $('#add-form-toggle').hidden = true;
+    const reqMode = opts && opts.mode ? opts.mode : null;
+    if (reqMode === 'alias' || (entry && entry.aliasOf)) {
+      formMode = 'alias';
+      editingCustomFlag = false;
+      hopState = [];
+      aliasState = entry && entry.aliasOf
+        ? aliasStateFromEntry(entry)
+        : emptyAliasState((opts && opts.aliasOf) || '');
+      if (opts && opts.aliasOf && !editingId) aliasState.aliasOf = opts.aliasOf;
+    } else if (reqMode === 'bundle' || (entry && (entry.custom || entry.fallback))) {
+      formMode = 'bundle';
+      editingCustomFlag = true;
+      aliasState = null;
+      hopState = entry ? flattenEntry(entry) : [];
+      const multiHop = hopState.length > 1;
+      hopState.forEach((h, idx) => { h._open = !multiHop || (opts && opts.testHop === idx); h._advOpen = false; });
+    } else {
+      formMode = 'model';
+      editingCustomFlag = false;
+      aliasState = null;
+      hopState = entry ? flattenEntry(entry) : [emptyHop()];
+      hopState.forEach((h) => { h._open = true; h._advOpen = false; });
+    }
+    const actionsEl = $('#add-form-actions');
+    if (actionsEl) actionsEl.hidden = true;
     $('#add-model-panel').hidden = false;
     const th = opts && Number.isInteger(opts.testHop) ? opts.testHop : -1;
     if (th >= 0 && hopState[th]) {
       refreshReasoningMasters();
-      // A hop whose facts live on another model keeps its Setup closed (that is on the master); the Run test button is right there.
       if (!hopState[th]._masterId) { hopState[th]._testOpen = true; hopState[th]._detectOpen = true; }
     }
     renderForm();
@@ -5589,45 +5808,14 @@
 
   function closeForm() {
     $('#add-model-panel').hidden = true;
-    $('#add-form-toggle').hidden = false;
+    const actionsEl = $('#add-form-actions');
+    if (actionsEl) actionsEl.hidden = false;
   }
 
-  function renderForm() {
-    const panel = $('#add-model-panel');
-    panel.innerHTML = `
-      <div class="form-grid">
-        <div class="field" style="grid-column: 1 / -1;">
-          <label>Model ID (the string clients call, e.g. "glm-4.7")</label>
-          <input type="text" id="f-id" value="${escapeHtml(editingId || '')}" placeholder="e.g. glm-5.3-nv">
-          ${editingId ? '<div style="font-size:11px;color:var(--text-faint);margin-top:4px;">Change this to rename the model — this is the id clients pass in the API\'s "model" field, independent of the actual provider/model slug configured below.</div>' : ''}
-        </div>
-        <div class="field" style="grid-column: 1 / -1;">
-          <label class="check-label">
-            <input type="checkbox" id="f-custom" ${editingCustomFlag ? 'checked' : ''}>
-            Custom bundle — this entry's real identity is "one logical model across several providers," not really owned by hop 1's provider. Shows it in a dedicated "Custom" tab in addition to its normal provider tab(s).
-          </label>
-        </div>
-        <div class="field" style="grid-column: 1 / -1;">
-          <label>🔒 Visibility</label>
-          <input type="hidden" id="f-private" value="${escapeHtml(editingPrivate.join(', '))}">
-          <div id="f-private-chips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;"></div>
-        </div>
-      </div>
-      <div id="hop-list"></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
-        <select id="add-hop-pick" style="max-width:360px;"></select>
-        <button type="button" class="btn-secondary" id="add-hop-btn">+ Add fallback hop</button>
-        <span style="font-size:11px;color:var(--text-faint);">Picks from existing standalone models only (add a new model in its provider tab first).</span>
-      </div>
-      <div class="form-actions">
-        <button class="btn-primary" id="submit-model">${editingId ? 'Save changes' : 'Save model'}</button>
-        <button class="btn-secondary" id="cancel-model">Cancel</button>
-      </div>
-      <div id="add-model-status"></div>
-    `;
-    const renderPrivateChips = () => {
-      const box = $('#f-private-chips');
-      const hiddenInp = $('#f-private');
+  function bindPrivateChips(boxSel, hiddenSel) {
+    const render = () => {
+      const box = $(boxSel);
+      const hiddenInp = $(hiddenSel);
       if (!box || !hiddenInp) return;
       const allUsers = [...new Set([...(knownUsers || []), ...editingPrivate].filter(Boolean))].sort();
       const pubOn = editingPrivate.length === 0;
@@ -5639,62 +5827,350 @@
         }).join('')
         + (!allUsers.length ? `<span style="font-size:11px;color:var(--text-faint);">No named user keys configured.</span>` : '');
       hiddenInp.value = editingPrivate.join(', ');
-      $$('[data-priv-pub]', box).forEach(b => b.addEventListener('click', () => { editingPrivate = []; renderPrivateChips(); }));
+      $$('[data-priv-pub]', box).forEach(b => b.addEventListener('click', () => { editingPrivate = []; render(); }));
       $$('[data-priv-u]', box).forEach(b => b.addEventListener('click', () => {
         const u = b.dataset.privU;
         if (editingPrivate.includes(u)) editingPrivate = editingPrivate.filter(x => x !== u);
         else editingPrivate = [...editingPrivate, u];
-        renderPrivateChips();
+        render();
       }));
     };
+    render();
+  }
+
+  function renderAliasForm(panel) {
+    if (!aliasState) aliasState = emptyAliasState('');
+    const targets = Object.entries(currentModels || {})
+      .filter(([mid, e]) => mid !== editingId && e && !e.aliasOf)
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    if (!aliasState.aliasOf && targets.length) aliasState.aliasOf = targets[0][0];
+    const ti = aliasTargetInfo(aliasState.aliasOf);
+    const hasSavedReasoningLock = Boolean(aliasState.thinking || aliasState.effort || aliasState.effortCustom);
+    const greyOut = ti.softGrey && !aliasState.overrideLocks && !hasSavedReasoningLock;
+    const effortKnown = ti.effortOptions.includes(aliasState.effort);
+    const effortSelVal = !aliasState.effort ? '' : (effortKnown ? aliasState.effort : '__custom__');
+    const customEffortVal = effortSelVal === '__custom__' ? (aliasState.effortCustom || aliasState.effort) : '';
+    const nvLinks = ti.autoFetchNvidia ? nvidiaPageLinks(ti.leadHop && ti.leadHop.model) : null;
+    const showPaste = ti.pasteable || aliasState.pasteOpen;
+    const modeTabs = !editingId ? `
+      <div class="form-mode-tabs">
+        <button type="button" class="form-mode-tab" data-form-mode="model">Actual model</button>
+        <button type="button" class="form-mode-tab active" data-form-mode="alias">Alias</button>
+      </div>` : '';
+    panel.innerHTML = `
+      ${modeTabs}
+      <div class="form-grid">
+        <div class="field" style="grid-column: 1 / -1;">
+          <label>Alias ID (the string clients call, e.g. "glm-5.3-thinking")</label>
+          <input type="text" id="a-id" value="${escapeHtml(editingId || '')}" placeholder="e.g. ${escapeHtml(aliasState.aliasOf ? aliasState.aliasOf + '-thinking' : 'glm-5.3-thinking')}">
+        </div>
+        <div class="field" style="grid-column: 1 / -1;">
+          <label>Points to (inherits hops, limits, and modalities live)</label>
+          <select id="a-target">
+            ${targets.map(([mid, e]) => {
+              const kindLbl = e.strategy === 'pool' ? '⚡ pool' : (e.custom ? '🗂 bundle' : (PROVIDER_LABELS[e.provider] || e.provider));
+              return `<option value="${escapeHtml(mid)}" ${aliasState.aliasOf === mid ? 'selected' : ''}>${escapeHtml(mid)} — ${escapeHtml(kindLbl)}</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <div class="field" style="grid-column: 1 / -1;">
+          <label>🔒 Visibility</label>
+          <input type="hidden" id="a-private" value="${escapeHtml(editingPrivate.join(', '))}">
+          <div id="a-private-chips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;"></div>
+        </div>
+      </div>
+      <div class="hop-block" style="margin-top:4px;">
+        <div class="hop-block-label" style="margin-bottom:8px;">
+          <span class="hop-head-left">Locked parameters${ti.provider ? ` <span class="hop-summary-meta">(${escapeHtml(PROVIDER_LABELS[ti.provider] || ti.provider)})</span>` : ''}</span>
+        </div>
+        ${ti.softGrey ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--text-dim);margin-bottom:8px;padding:6px 10px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:7px;">
+          <span>${escapeHtml(ti.softGreyReason)}</span>
+          <label class="check-label" style="flex:0 0 auto;font-size:11.5px;"><input type="checkbox" id="a-override-locks" ${aliasState.overrideLocks || hasSavedReasoningLock ? 'checked' : ''}> Override anyway</label>
+        </div>` : ''}
+        <div class="form-grid${greyOut ? ' alias-soft-grey' : ''}" id="a-reasoning-grid">
+          <div class="field">
+            <label>Thinking</label>
+            <select id="a-thinking">
+              <option value="" ${aliasState.thinking === '' ? 'selected' : ''}>Unlock (caller / model default)</option>
+              <option value="on" ${aliasState.thinking === 'on' ? 'selected' : ''}>Lock ON</option>
+              <option value="off" ${aliasState.thinking === 'off' ? 'selected' : ''}>Lock OFF</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Reasoning effort</label>
+            <select id="a-effort">
+              <option value="" ${effortSelVal === '' ? 'selected' : ''}>Unlock (caller / model default)</option>
+              ${ti.effortOptions.map(v => `<option value="${escapeHtml(v)}" ${effortSelVal === v ? 'selected' : ''}>Lock to ${escapeHtml(v)}</option>`).join('')}
+              <option value="__custom__" ${effortSelVal === '__custom__' ? 'selected' : ''}>Lock to custom value…</option>
+            </select>
+            ${effortSelVal === '__custom__' ? `<input type="text" id="a-effort-custom" value="${escapeHtml(customEffortVal)}" placeholder="e.g. high, xhigh, medium" style="margin-top:6px;">` : ''}
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>max_tokens (optional)</label>
+            <div class="dur-grp">
+              <input type="number" class="dur-num" id="a-max-tokens" min="1" step="1" placeholder="unlocked" value="${escapeHtml(aliasState.maxTokens)}">
+              <select class="dur-unit" id="a-max-tokens-mode">
+                <option value="floor" ${aliasState.maxTokensMode !== 'lock' ? 'selected' : ''}>floor (≥)</option>
+                <option value="lock" ${aliasState.maxTokensMode === 'lock' ? 'selected' : ''}>lock (=)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label>temperature (optional, 0–2)</label>
+            <input type="number" id="a-temperature" min="0" max="2" step="0.05" placeholder="unlocked" value="${escapeHtml(aliasState.temperature)}">
+          </div>
+        </div>
+        <label class="check-label" style="margin-top:4px;">
+          <input type="checkbox" id="a-strip" ${aliasState.stripClientReasoning !== false ? 'checked' : ''}>
+          Strip conflicting client reasoning params (on by default so callers can't sneak around the lock)
+        </label>
+        <div style="margin-top:10px;">
+          ${showPaste ? `<details class="hop-adv" ${aliasState.pasteOpen ? 'open' : ''} id="a-paste-details">
+            <summary>📋 Paste provider example to auto-fill locks ${ti.autoFetchNvidia ? '<span class="hop-adv-chip">NVIDIA auto-fetch available</span>' : (ti.pasteable ? `<span class="hop-adv-chip">${escapeHtml(PROVIDER_LABELS[ti.provider] || ti.provider)}</span>` : '<span class="hop-adv-chip">manual override</span>')}</summary>
+            <div class="hop-adv-body" style="padding-bottom:10px;">
+              ${nvLinks ? `<div style="font-size:11.5px;line-height:1.6;margin-bottom:6px;">NVIDIA's example: ${nvLinks.main}${nvLinks.alt ? ` <span style="color:var(--text-faint);">(alt: ${nvLinks.alt})</span>` : ''}</div>` : ''}
+              ${ti.autoFetchNvidia ? `<div style="margin-bottom:6px;"><button type="button" class="btn-secondary" id="a-autofetch-nv">${aliasState.autoLoading ? 'Fetching…' : '🪄 Auto-fetch from NVIDIA page'}</button></div>` : ''}
+              <textarea rows="4" id="a-paste-text" style="font-family:var(--font-mono);font-size:11.5px;width:100%;resize:vertical;" placeholder='Paste Python, JavaScript, curl, or JSON example (e.g. {"chat_template_kwargs":{"enable_thinking":true,"reasoning_effort":"high"},"max_tokens":32000})'>${escapeHtml(aliasState.pasteText || '')}</textarea>
+              <input type="text" id="a-paste-values" value="${escapeHtml(aliasState.pasteValues || '')}" placeholder="Optional docs effort values list, e.g. low, medium, high, xhigh" style="margin-top:6px;">
+              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+                <button type="button" class="btn-secondary" id="a-paste-scan">Scan &amp; fill locks</button>
+                ${aliasState.pasteNote ? `<span style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(aliasState.pasteNote)}</span>` : ''}
+              </div>
+            </div>
+          </details>` : `<div style="font-size:11.5px;color:var(--text-faint);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span>Example paste is hidden for ${escapeHtml(PROVIDER_LABELS[ti.provider] || ti.provider)} because it doesn't expose standard reasoning parameters.</span>
+            <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" id="a-paste-enable">Paste example anyway</button>
+          </div>`}
+        </div>
+        <div class="field" style="margin-top:10px;">
+          <label>Notes (opt.)</label>
+          <input type="text" id="a-notes" value="${escapeHtml(aliasState.notes || '')}" placeholder="Why this alias exists">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn-primary" id="submit-model">${editingId ? 'Save changes' : 'Save alias'}</button>
+        <button class="btn-secondary" id="cancel-model">Cancel</button>
+      </div>
+      <div id="add-model-status"></div>
+    `;
+    bindPrivateChips('#a-private-chips', '#a-private');
+    const syncAliasInputs = () => {
+      aliasState.maxTokens = ($('#a-max-tokens') && $('#a-max-tokens').value) || '';
+      aliasState.maxTokensMode = ($('#a-max-tokens-mode') && $('#a-max-tokens-mode').value) || 'floor';
+      aliasState.temperature = ($('#a-temperature') && $('#a-temperature').value) || '';
+      aliasState.stripClientReasoning = $('#a-strip') ? $('#a-strip').checked : true;
+      aliasState.notes = ($('#a-notes') && $('#a-notes').value) || '';
+      if ($('#a-paste-text')) aliasState.pasteText = $('#a-paste-text').value;
+      if ($('#a-paste-values')) aliasState.pasteValues = $('#a-paste-values').value;
+      if ($('#a-effort-custom')) aliasState.effortCustom = $('#a-effort-custom').value;
+    };
+    $$('[data-form-mode]', panel).forEach(b => b.addEventListener('click', () => {
+      formMode = b.dataset.formMode;
+      if (formMode === 'model' && !hopState.length) hopState = [{ ...emptyHop(), _open: true, _advOpen: false }];
+      renderForm();
+    }));
+    const tgtSel = $('#a-target');
+    if (tgtSel) tgtSel.addEventListener('change', () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      aliasState.aliasOf = tgtSel.value;
+      aliasState.overrideLocks = false;
+      aliasState.pasteNote = '';
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    const ovCb = $('#a-override-locks');
+    if (ovCb) ovCb.addEventListener('change', () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      aliasState.overrideLocks = ovCb.checked;
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    const thSel = $('#a-thinking');
+    if (thSel) thSel.addEventListener('change', () => { aliasState.thinking = thSel.value; });
+    const efSel = $('#a-effort');
+    if (efSel) efSel.addEventListener('change', () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      aliasState.effort = efSel.value === '__custom__' ? (aliasState.effortCustom || 'high') : efSel.value;
+      if (efSel.value === '__custom__' && !aliasState.effortCustom) aliasState.effortCustom = 'high';
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    const efCust = $('#a-effort-custom');
+    if (efCust) efCust.addEventListener('input', () => { aliasState.effortCustom = efCust.value; aliasState.effort = efCust.value.trim(); });
+    const peBtn = $('#a-paste-enable');
+    if (peBtn) peBtn.addEventListener('click', () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      aliasState.pasteOpen = true;
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    const pd = $('#a-paste-details');
+    if (pd) pd.addEventListener('toggle', () => { aliasState.pasteOpen = pd.open; });
+    const nvBtn = $('#a-autofetch-nv');
+    if (nvBtn) nvBtn.addEventListener('click', async () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      const modelSlug = ti.leadHop && ti.leadHop.model;
+      if (!modelSlug) return;
+      aliasState.autoLoading = true;
+      aliasState.pasteOpen = true;
+      aliasState.pasteNote = 'Fetching build.nvidia.com docs…';
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+      try {
+        const res = await api('/admin/api/detect/nvidia?model=' + encodeURIComponent(modelSlug));
+        aliasState.autoLoading = false;
+        if (res && res.snippet) {
+          aliasState.pasteText = res.snippet;
+          aliasState.pasteNote = 'Fetched' + (res.pageUrl ? ` from ${res.pageUrl}` : '') + '! Press "Scan & fill locks" to apply.';
+        } else {
+          aliasState.pasteNote = (res && res.error) || 'No code snippet found — paste it manually below.';
+        }
+      } catch (err) {
+        aliasState.autoLoading = false;
+        aliasState.pasteNote = 'Auto-fetch failed: ' + err.message;
+      }
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    const scanBtn = $('#a-paste-scan');
+    if (scanBtn) scanBtn.addEventListener('click', () => {
+      const keepId = ($('#a-id') && $('#a-id').value) || '';
+      syncAliasInputs();
+      const res = detectReasoningFromExample(aliasState.pasteText, aliasState.pasteValues);
+      if (!res || res.error) {
+        aliasState.pasteNote = (res && res.error) || 'Could not parse that example.';
+      } else {
+        const bits = [];
+        if (res.toggle) { aliasState.thinking = res.toggle.value ? 'on' : 'off'; bits.push(`thinking=${aliasState.thinking}`); }
+        if (res.effort && res.effort.value) { aliasState.effort = String(res.effort.value); aliasState.effortCustom = aliasState.effort; bits.push(`effort=${aliasState.effort}`); }
+        const parsed = extractRequestFromText(aliasState.pasteText);
+        if (parsed && Number.isInteger(parsed.max_tokens) && parsed.max_tokens > 0) { aliasState.maxTokens = String(parsed.max_tokens); bits.push(`max_tokens=${parsed.max_tokens}`); }
+        if (parsed && typeof parsed.temperature === 'number' && Number.isFinite(parsed.temperature)) { aliasState.temperature = String(parsed.temperature); bits.push(`temperature=${parsed.temperature}`); }
+        if (bits.length) aliasState.overrideLocks = true;
+        aliasState.pasteNote = bits.length ? `Filled: ${bits.join(', ')}` : (res.noControls ? 'No reasoning params found in that example.' : 'Parsed example, no lockable fields found.');
+      }
+      aliasState.pasteOpen = true;
+      renderAliasForm(panel);
+      if ($('#a-id')) $('#a-id').value = keepId;
+    });
+    $('#submit-model').addEventListener('click', onSubmitModel);
+    $('#cancel-model').addEventListener('click', closeForm);
+  }
+
+  function renderForm() {
+    const panel = $('#add-model-panel');
+    if (formMode === 'alias') { renderAliasForm(panel); return; }
+    const isBundle = formMode === 'bundle';
+    const modeTabs = !editingId && !isBundle ? `
+      <div class="form-mode-tabs">
+        <button type="button" class="form-mode-tab active" data-form-mode="model">Actual model</button>
+        <button type="button" class="form-mode-tab" data-form-mode="alias">Alias</button>
+      </div>` : '';
+    const bundleHint = isBundle
+      ? `<div style="font-size:11.5px;color:var(--text-dim);margin-bottom:10px;">🗂 <strong>Bundle</strong> — combines existing standalone models in fallback order. Always appears in <strong>Custom bundles</strong>.</div>`
+      : '';
+    const createAliasBtn = (editingId && !USER_MODE)
+      ? `<button type="button" class="btn-secondary" id="create-alias-from-btn" style="margin-left:auto;">↗ Create alias from this</button>`
+      : '';
+    panel.innerHTML = `
+      ${modeTabs}
+      ${bundleHint}
+      <div class="form-grid">
+        <div class="field" style="grid-column: 1 / -1;">
+          <label>${isBundle ? 'Bundle ID (the string clients call, e.g. "glm-5.3")' : 'Model ID (the string clients call, e.g. "glm-4.7")'}</label>
+          <input type="text" id="f-id" value="${escapeHtml(editingId || '')}" placeholder="${isBundle ? 'e.g. glm-5.3' : 'e.g. glm-5.3-nv'}">
+          ${editingId ? '<div style="font-size:11px;color:var(--text-faint);margin-top:4px;">Change this to rename — this is the id clients pass in the API\'s "model" field.</div>' : ''}
+        </div>
+        <div class="field" style="grid-column: 1 / -1;">
+          <label>🔒 Visibility</label>
+          <input type="hidden" id="f-private" value="${escapeHtml(editingPrivate.join(', '))}">
+          <div id="f-private-chips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;"></div>
+        </div>
+      </div>
+      <div id="hop-list"></div>
+      ${isBundle ? `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <select id="add-hop-pick" style="max-width:360px;"></select>
+        <button type="button" class="btn-secondary" id="add-hop-btn">${hopState.length ? '+ Add fallback hop' : '+ Add primary hop'}</button>
+        <span style="font-size:11px;color:var(--text-faint);">Picks from existing standalone models only (add a new model via "+ New model" first).</span>
+      </div>` : ''}
+      <div class="form-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <button class="btn-primary" id="submit-model">${editingId ? 'Save changes' : (isBundle ? 'Save bundle' : 'Save model')}</button>
+        <button class="btn-secondary" id="cancel-model">Cancel</button>
+        ${createAliasBtn}
+      </div>
+      <div id="add-model-status"></div>
+    `;
+    $$('[data-form-mode]', panel).forEach(b => b.addEventListener('click', () => {
+      formMode = b.dataset.formMode;
+      if (formMode === 'alias' && !aliasState) aliasState = emptyAliasState('');
+      renderForm();
+    }));
+    bindPrivateChips('#f-private-chips', '#f-private');
     const renderAddHopPicker = () => {
       const sel = $('#add-hop-pick');
       if (!sel) return;
       const existingPairs = new Set(hopState.map(h => `${h.provider}|${h.model}`));
       const solos = Object.entries(currentModels || {})
-        .filter(([mid, e]) => mid !== editingId && e && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`))
+        .filter(([mid, e]) => mid !== editingId && e && !e.aliasOf && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`))
         .sort((a, b) => a[0].localeCompare(b[0]));
       sel.innerHTML = solos.length
         ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('')
         : `<option value="">(no other standalone models available)</option>`;
-      $('#add-hop-btn').disabled = !solos.length;
+      const btn = $('#add-hop-btn');
+      if (btn) {
+        btn.disabled = !solos.length;
+        btn.textContent = hopState.length ? '+ Add fallback hop' : '+ Add primary hop';
+      }
     };
-    renderPrivateChips();
     renderHopList();
-    renderAddHopPicker();
-    $('#add-hop-btn').addEventListener('click', () => {
-      const mid = ($('#add-hop-pick') && $('#add-hop-pick').value) || '';
-      const src = mid && currentModels[mid];
-      if (!src) return;
-      const h = {
-        ...emptyHop(),
-        provider: src.provider,
-        model: src.model,
-        status: src.status || 'active',
-        poolType: src.poolType || 'renewable',
-        privacy: src.privacy || '',
-        burnsOnFail: typeof src.burnsOnFail === 'boolean' ? String(src.burnsOnFail) : '',
-        rpm: src.rpm ?? '', tpm: src.tpm ?? '', rpd: src.rpd ?? '',
-        dailyCap: src.dailyCap ?? '', tpmLimit: src.tpmLimit ?? '',
-        maxTokens: src.maxTokens ?? '', tools: src.tools === false ? 'false' : '',
-        timeoutMs: src.timeoutMs ?? '', idleTimeoutMs: src.idleTimeoutMs ?? '',
-        maxConcurrent: src.maxConcurrent ?? '',
-        reasoningSchema: src.reasoningSchema || '',
-        reasoning: src.reasoning ? JSON.parse(JSON.stringify(src.reasoning)) : {},
-        reasoningFieldEnabled: src.reasoningFieldEnabled ? JSON.parse(JSON.stringify(src.reasoningFieldEnabled)) : {},
-        reasoningFieldKeys: src.reasoningFieldKeys ? JSON.parse(JSON.stringify(src.reasoningFieldKeys)) : {},
-        reasoningFieldTransport: src.reasoningFieldTransport ? JSON.parse(JSON.stringify(src.reasoningFieldTransport)) : {},
-        reasoningFieldOptions: src.reasoningFieldOptions ? JSON.parse(JSON.stringify(src.reasoningFieldOptions)) : {},
-        reasoningUseDefault: src.reasoningUseDefault === true,
-        reasoningLocks: src.reasoningLocks ? JSON.parse(JSON.stringify(src.reasoningLocks)) : {},
-        reasoningOffValue: src.reasoningOffValue || '',
-        reasoningThinkingOff: src.reasoningThinkingOff === true,
-        _open: false,
-        _advOpen: false,
-      };
-      hopState.push(h);
-      renderHopList();
+    if (isBundle) {
       renderAddHopPicker();
+      $('#add-hop-btn').addEventListener('click', () => {
+        const mid = ($('#add-hop-pick') && $('#add-hop-pick').value) || '';
+        const src = mid && currentModels[mid];
+        if (!src) return;
+        const h = {
+          ...emptyHop(),
+          provider: src.provider,
+          model: src.model,
+          status: src.status || 'active',
+          poolType: src.poolType || 'renewable',
+          privacy: src.privacy || '',
+          burnsOnFail: typeof src.burnsOnFail === 'boolean' ? String(src.burnsOnFail) : '',
+          rpm: src.rpm ?? '', tpm: src.tpm ?? '', rpd: src.rpd ?? '',
+          dailyCap: src.dailyCap ?? '', tpmLimit: src.tpmLimit ?? '',
+          maxTokens: src.maxTokens ?? '', tools: src.tools === false ? 'false' : '',
+          timeoutMs: src.timeoutMs ?? '', idleTimeoutMs: src.idleTimeoutMs ?? '',
+          maxConcurrent: src.maxConcurrent ?? '',
+          reasoningSchema: src.reasoningSchema || '',
+          reasoning: src.reasoning ? JSON.parse(JSON.stringify(src.reasoning)) : {},
+          reasoningFieldEnabled: src.reasoningFieldEnabled ? JSON.parse(JSON.stringify(src.reasoningFieldEnabled)) : {},
+          reasoningFieldKeys: src.reasoningFieldKeys ? JSON.parse(JSON.stringify(src.reasoningFieldKeys)) : {},
+          reasoningFieldTransport: src.reasoningFieldTransport ? JSON.parse(JSON.stringify(src.reasoningFieldTransport)) : {},
+          reasoningFieldOptions: src.reasoningFieldOptions ? JSON.parse(JSON.stringify(src.reasoningFieldOptions)) : {},
+          reasoningUseDefault: src.reasoningUseDefault === true,
+          reasoningLocks: src.reasoningLocks ? JSON.parse(JSON.stringify(src.reasoningLocks)) : {},
+          reasoningOffValue: src.reasoningOffValue || '',
+          reasoningThinkingOff: src.reasoningThinkingOff === true,
+          _open: hopState.length === 0,
+          _advOpen: false,
+        };
+        hopState.push(h);
+        renderHopList();
+        renderAddHopPicker();
+      });
+    }
+    const caBtn = $('#create-alias-from-btn');
+    if (caBtn) caBtn.addEventListener('click', () => {
+      const target = editingId;
+      openForm(null, null, { mode: 'alias', aliasOf: target });
     });
     $('#submit-model').addEventListener('click', onSubmitModel);
     $('#cancel-model').addEventListener('click', closeForm);
@@ -6297,9 +6773,12 @@
         const sel = $('#add-hop-pick');
         if (sel) {
           const existingPairs = new Set(hopState.map(h => `${h.provider}|${h.model}`));
-          const solos = Object.entries(currentModels || {}).filter(([mid, e]) => mid !== editingId && e && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`)).sort((a, b) => a[0].localeCompare(b[0]));
+          const solos = Object.entries(currentModels || {}).filter(([mid, e]) => mid !== editingId && e && !e.aliasOf && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`)).sort((a, b) => a[0].localeCompare(b[0]));
           sel.innerHTML = solos.length ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('') : `<option value="">(no other standalone models available)</option>`;
-          if ($('#add-hop-btn')) $('#add-hop-btn').disabled = !solos.length;
+          if ($('#add-hop-btn')) {
+            $('#add-hop-btn').disabled = !solos.length;
+            $('#add-hop-btn').textContent = hopState.length ? '+ Add fallback hop' : '+ Add primary hop';
+          }
         }
       }
       if (act === 'up') [hopState[idx - 1], hopState[idx]] = [hopState[idx], hopState[idx - 1]];
@@ -6467,22 +6946,62 @@
   }
 
   async function onSubmitModel() {
-    const id = $('#f-id').value.trim();
     const status = $('#add-model-status');
-    if (!id) { status.style.color = 'var(--broken)'; status.textContent = 'Model ID is required.'; return; }
-    // At least one hop needs to be filled in — either a "ref" pointing at
-    // an existing model, or a model+provider — somewhere, not necessarily
-    // hop 0. Blank/unfilled hops of either kind are just dropped on save.
-    // At least one hop needs a model+provider filled in somewhere — not
-    // necessarily hop 0. This lets you add a few empty "+ Add fallback
-    // hop" rows first and fill them in in any order (or copy them from
-    // existing models via the picker), rather than being forced to
-    // complete the first one before you're even allowed to add a second.
-    // Blank hops (no model typed in) are just dropped on save.
+    if (formMode === 'alias') {
+      const id = ($('#a-id') && $('#a-id').value.trim()) || '';
+      if (!id) { status.style.color = 'var(--broken)'; status.textContent = 'Alias ID is required.'; return; }
+      const aliasOf = ($('#a-target') && $('#a-target').value.trim()) || '';
+      if (!aliasOf) { status.style.color = 'var(--broken)'; status.textContent = 'Pick a target model or bundle.'; return; }
+      const entry = { aliasOf };
+      const lp = {};
+      const thinkVal = ($('#a-thinking') && $('#a-thinking').value) || '';
+      if (thinkVal === 'on') lp.thinking = true;
+      else if (thinkVal === 'off') lp.thinking = false;
+      const effSel = ($('#a-effort') && $('#a-effort').value) || '';
+      const effVal = effSel === '__custom__' ? (($('#a-effort-custom') && $('#a-effort-custom').value.trim()) || '') : effSel;
+      if (effVal) lp.effort = effVal;
+      const mtRaw = ($('#a-max-tokens') && $('#a-max-tokens').value.trim()) || '';
+      if (mtRaw) {
+        const mt = Number(mtRaw);
+        if (!Number.isInteger(mt) || mt < 1) { status.style.color = 'var(--broken)'; status.textContent = 'max_tokens must be a positive whole number.'; return; }
+        lp.max_tokens = mt;
+        lp.max_tokensMode = ($('#a-max-tokens-mode') && $('#a-max-tokens-mode').value) === 'lock' ? 'lock' : 'floor';
+      }
+      const tempRaw = ($('#a-temperature') && $('#a-temperature').value.trim()) || '';
+      if (tempRaw) {
+        const temp = Number(tempRaw);
+        if (!Number.isFinite(temp) || temp < 0 || temp > 2) { status.style.color = 'var(--broken)'; status.textContent = 'temperature must be between 0 and 2.'; return; }
+        lp.temperature = temp;
+      }
+      if (Object.keys(lp).length) entry.lockedParams = lp;
+      entry.stripClientReasoning = $('#a-strip') ? $('#a-strip').checked : true;
+      const notes = ($('#a-notes') && $('#a-notes').value.trim()) || '';
+      if (notes) entry.notes = notes;
+      const priv = (($('#a-private') && $('#a-private').value) || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (priv.length) entry.private = [...new Set(priv)];
+      try {
+        const body = { id, entry };
+        if (editingId && editingId !== id) body.previousId = editingId;
+        const result = await api('/admin/api/models', { method: 'POST', body });
+        const syncFailed = result.githubSync && result.githubSync.ok === false && !result.githubSync.skipped;
+        status.style.color = syncFailed ? 'var(--broken)' : 'var(--free)';
+        status.textContent = syncFailed
+          ? `Saved alias "${id}" locally, but GitHub sync failed (${result.githubSync.error || 'unknown error'}).`
+          : (result.renamedFrom ? `Renamed alias "${result.renamedFrom}" to "${id}".` : `Saved alias "${id}" → "${aliasOf}".`);
+        await loadAll();
+        if (!syncFailed) setTimeout(closeForm, 800);
+      } catch (err) {
+        status.style.color = 'var(--broken)';
+        status.textContent = 'Could not save alias: ' + err.message;
+      }
+      return;
+    }
+    const id = $('#f-id').value.trim();
+    if (!id) { status.style.color = 'var(--broken)'; status.textContent = (formMode === 'bundle' ? 'Bundle ID' : 'Model ID') + ' is required.'; return; }
     const filledHops = hopState.filter(h => h.model && h.model.trim());
-    if (!filledHops.length) { status.style.color = 'var(--broken)'; status.textContent = 'At least one hop needs a model slug filled in.'; return; }
+    if (!filledHops.length) { status.style.color = 'var(--broken)'; status.textContent = formMode === 'bundle' ? 'Add at least one existing standalone model hop.' : 'Model slug is required.'; return; }
     const entry = nestHops(filledHops);
-    if ($('#f-custom').checked) entry.custom = true;
+    if (formMode === 'bundle') entry.custom = true;
     const priv = $('#f-private').value.split(',').map(x => x.trim()).filter(Boolean);
     if (priv.length) entry.private = [...new Set(priv)];
     try {
@@ -6506,7 +7025,8 @@
     }
   }
 
-  $('#add-form-toggle').addEventListener('click', () => openForm(null, null));
+  $('#new-model-btn').addEventListener('click', () => openForm(null, null, { mode: 'model' }));
+  $('#new-bundle-btn').addEventListener('click', () => openForm(null, null, { mode: 'bundle' }));
   $('#defaults-save').addEventListener('click', () => saveDefaultsNow(collectDefaults(), 'Defaults saved'));
   $('#defaults-reset').addEventListener('click', () => { if (confirm('Clear every value you set in Defaults and go back to the built-in ones?')) saveDefaultsNow({ providers: {}, global: {} }, 'Back to the built-in defaults'); });
 
