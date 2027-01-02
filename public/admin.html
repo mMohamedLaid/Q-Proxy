@@ -278,9 +278,10 @@
   .provider-reset-banner .countdown { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text); background: rgba(255,255,255,.04); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; }
 
   /* ---------- Provider group ---------- */
-  .provider-group { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; overflow: hidden; box-shadow: var(--highlight); }
+  .provider-group { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; margin-bottom: 14px; overflow: clip; box-shadow: var(--highlight); }
   .provider-group-head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 16px;
+    border-radius: 12px 12px 0 0;
     background: linear-gradient(180deg, rgba(255,255,255,.025), transparent), var(--surface-2); border-bottom: 1px solid var(--border);
   }
   .provider-group-head .pname { font-family: var(--font-display); font-size: 14px; display: inline-flex; align-items: center; gap: 9px; }
@@ -545,7 +546,7 @@
   .qu-more { justify-self: start; margin-top: 8px; font-size: 12px; padding: 5px 10px; }
   /* Model cards: first row, then "show more rows" */
   .cards-more { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 16px 14px; font-size: 12px; color: var(--text-faint); }
-  .cards-more.cards-more-top { padding: 8px 16px 6px; border-bottom: 1px solid var(--border); }
+  .cards-more.cards-more-top { position: sticky; top: var(--top-bar-h, 57px); z-index: 20; padding: 8px 16px 7px; background: rgba(16, 22, 34, .94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
   .cards-more .cap-chip { padding: 2px 8px; font-size: 11px; }
   .cards-more select { font-size: 12px; padding: 3px 6px; }
   .cards-more button { font-size: 12px; padding: 5px 10px; }
@@ -3212,6 +3213,8 @@
   // Only expand every card automatically when a search query is typed; sorting or broad filters still keep "Show X rows".
   const cardFiltersOn = () => !!($('#filter-search') && $('#filter-search').value.trim());
   function applyCardCaps() {
+    const hdr = $('header.top');
+    if (hdr) document.documentElement.style.setProperty('--top-bar-h', Math.round(hdr.getBoundingClientRect().height) + 'px');
     $$('#providers .provider-group[data-provider]').forEach(g => {
       const grid = g.querySelector(':scope > .model-cards'); if (!grid) return;
       g.querySelectorAll(':scope > .cards-more').forEach(x => x.remove());
