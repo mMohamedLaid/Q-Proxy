@@ -3207,7 +3207,8 @@
   let cardRows = {};
   try { cardRows = JSON.parse(localStorage.getItem('qp-card-rows') || '{}') || {}; } catch (_) { cardRows = {}; }
   const saveCardRows = () => { try { localStorage.setItem('qp-card-rows', JSON.stringify(cardRows)); } catch (_) {} };
-  const cardFiltersOn = () => !!($('#active-filters') && $('#active-filters').children.length) || !!($('#filter-search') && $('#filter-search').value.trim());
+  // Only expand every card automatically when a search query is typed; sorting or broad filters still keep "Show X rows".
+  const cardFiltersOn = () => !!($('#filter-search') && $('#filter-search').value.trim());
   function applyCardCaps() {
     $$('#providers .provider-group[data-provider]').forEach(g => {
       const grid = g.querySelector(':scope > .model-cards'); if (!grid) return;
