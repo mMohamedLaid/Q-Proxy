@@ -3197,7 +3197,7 @@
       const syncOpen = syncState[provider] && !syncState[provider].loading;
       const syncBtn = (!isAllTab && !UNSYNCABLE.has(provider)) ? `<button class="sync-btn" data-provider="${escapeHtml(provider)}">${syncOpen ? 'Hide catalog' : `Browse ${escapeHtml(PROVIDER_LABELS[provider] || provider)} catalog`}</button>` : '';
       const googleTools = (!isAllTab && provider === 'google' && !USER_MODE)
-        ? `<button type="button" class="sync-api-btn" data-google-paste="1" title="Paste the AI Studio rate-limit table: no restart, no file to push">📋 Paste table</button><button type="button" class="sync-api-btn" data-google-limits="1" title="Edit saved Google RPM / TPM / RPD snapshot rows">✏️ Edit limits</button>`
+        ? `<button type="button" class="sync-api-btn" data-google-limits="1" title="View/edit Google RPM / TPM / RPD limits or paste the AI Studio table to sync">📋 Limits table</button>`
         : '';
       const cards = items.length ? `<div class="model-cards">${items.map(item => renderModelCard(item, isAllTab ? null : provider)).join('')}</div>` : '';
       return `<div class="provider-group" data-provider="${provider}">
@@ -5608,21 +5608,94 @@
           </label>
         </div>
         <div class="field" style="grid-column: 1 / -1;">
-          <label for="f-private">🔒 Private to (user names)</label>
-          <input type="text" id="f-private" value="${escapeHtml(editingPrivate.join(', '))}" placeholder="e.g. Q">
-          <div style="font-size:11px;color:var(--text-faint);margin-top:4px;">Comma-separated; leave it empty for a normal public model. Only these users (and you, in the Admin) can list or call it — everyone else gets "model not found". The names are the ones under "View as".</div>
+          <label>🔒 Visibility</label>
+          <input type="hidden" id="f-private" value="${escapeHtml(editingPrivate.join(', '))}">
+          <div id="f-private-chips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;"></div>
         </div>
       </div>
       <div id="hop-list"></div>
-      <button type="button" class="btn-secondary" id="add-hop-btn" style="margin-top:2px;">+ Add fallback hop</button>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <select id="add-hop-pick" style="max-width:360px;"></select>
+        <button type="button" class="btn-secondary" id="add-hop-btn">+ Add fallback hop</button>
+        <span style="font-size:11px;color:var(--text-faint);">Picks from existing standalone models only (add a new model in its provider tab first).</span>
+      </div>
       <div class="form-actions">
         <button class="btn-primary" id="submit-model">${editingId ? 'Save changes' : 'Save model'}</button>
         <button class="btn-secondary" id="cancel-model">Cancel</button>
       </div>
       <div id="add-model-status"></div>
     `;
+    const renderPrivateChips = () => {
+      const box = $('#f-private-chips');
+      const hiddenInp = $('#f-private');
+      if (!box || !hiddenInp) return;
+      const allUsers = [...new Set([...(knownUsers || []), ...editingPrivate].filter(Boolean))].sort();
+      const pubOn = editingPrivate.length === 0;
+      box.innerHTML = `<button type="button" class="cap-chip${pubOn ? ' on' : ''}" data-priv-pub="1" title="Everyone with a valid key can call this model">🌐 Public</button>`
+        + allUsers.map(u => {
+          const on = editingPrivate.includes(u);
+          const lbl = (userLabels && userLabels[u]) ? `${userLabels[u]} (${u})` : u;
+          return `<button type="button" class="cap-chip${on ? ' on' : ''}" data-priv-u="${escapeHtml(u)}" title="Allow ${escapeHtml(u)} to see and call this model">🔒 ${escapeHtml(lbl)}</button>`;
+        }).join('')
+        + (!allUsers.length ? `<span style="font-size:11px;color:var(--text-faint);">No named user keys configured.</span>` : '');
+      hiddenInp.value = editingPrivate.join(', ');
+      $$('[data-priv-pub]', box).forEach(b => b.addEventListener('click', () => { editingPrivate = []; renderPrivateChips(); }));
+      $$('[data-priv-u]', box).forEach(b => b.addEventListener('click', () => {
+        const u = b.dataset.privU;
+        if (editingPrivate.includes(u)) editingPrivate = editingPrivate.filter(x => x !== u);
+        else editingPrivate = [...editingPrivate, u];
+        renderPrivateChips();
+      }));
+    };
+    const renderAddHopPicker = () => {
+      const sel = $('#add-hop-pick');
+      if (!sel) return;
+      const existingPairs = new Set(hopState.map(h => `${h.provider}|${h.model}`));
+      const solos = Object.entries(currentModels || {})
+        .filter(([mid, e]) => mid !== editingId && e && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`))
+        .sort((a, b) => a[0].localeCompare(b[0]));
+      sel.innerHTML = solos.length
+        ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('')
+        : `<option value="">(no other standalone models available)</option>`;
+      $('#add-hop-btn').disabled = !solos.length;
+    };
+    renderPrivateChips();
     renderHopList();
-    $('#add-hop-btn').addEventListener('click', () => { hopState.push(emptyHop()); renderHopList(); });
+    renderAddHopPicker();
+    $('#add-hop-btn').addEventListener('click', () => {
+      const mid = ($('#add-hop-pick') && $('#add-hop-pick').value) || '';
+      const src = mid && currentModels[mid];
+      if (!src) return;
+      const h = {
+        ...emptyHop(),
+        provider: src.provider,
+        model: src.model,
+        status: src.status || 'active',
+        poolType: src.poolType || 'renewable',
+        privacy: src.privacy || '',
+        burnsOnFail: typeof src.burnsOnFail === 'boolean' ? String(src.burnsOnFail) : '',
+        rpm: src.rpm ?? '', tpm: src.tpm ?? '', rpd: src.rpd ?? '',
+        dailyCap: src.dailyCap ?? '', tpmLimit: src.tpmLimit ?? '',
+        maxTokens: src.maxTokens ?? '', tools: src.tools === false ? 'false' : '',
+        timeoutMs: src.timeoutMs ?? '', idleTimeoutMs: src.idleTimeoutMs ?? '',
+        maxConcurrent: src.maxConcurrent ?? '',
+        reasoningSchema: src.reasoningSchema || '',
+        reasoning: src.reasoning ? JSON.parse(JSON.stringify(src.reasoning)) : {},
+        reasoningFieldEnabled: src.reasoningFieldEnabled ? JSON.parse(JSON.stringify(src.reasoningFieldEnabled)) : {},
+        reasoningFieldKeys: src.reasoningFieldKeys ? JSON.parse(JSON.stringify(src.reasoningFieldKeys)) : {},
+        reasoningFieldTransport: src.reasoningFieldTransport ? JSON.parse(JSON.stringify(src.reasoningFieldTransport)) : {},
+        reasoningFieldOptions: src.reasoningFieldOptions ? JSON.parse(JSON.stringify(src.reasoningFieldOptions)) : {},
+        reasoningUseDefault: src.reasoningUseDefault === true,
+        reasoningLocks: src.reasoningLocks ? JSON.parse(JSON.stringify(src.reasoningLocks)) : {},
+        reasoningOffValue: src.reasoningOffValue || '',
+        reasoningThinkingOff: src.reasoningThinkingOff === true,
+        _open: false,
+        _advOpen: false,
+      };
+      hopState.push(h);
+      renderHopList();
+      renderAddHopPicker();
+    });
     $('#submit-model').addEventListener('click', onSubmitModel);
     $('#cancel-model').addEventListener('click', closeForm);
   }
@@ -6219,7 +6292,16 @@
 
     $$('#hop-list .hop-mini-btn').forEach(btn => btn.addEventListener('click', e => {
       const idx = +e.currentTarget.dataset.idx, act = e.currentTarget.dataset.act;
-      if (act === 'remove') hopState.splice(idx, 1);
+      if (act === 'remove') {
+        hopState.splice(idx, 1);
+        const sel = $('#add-hop-pick');
+        if (sel) {
+          const existingPairs = new Set(hopState.map(h => `${h.provider}|${h.model}`));
+          const solos = Object.entries(currentModels || {}).filter(([mid, e]) => mid !== editingId && e && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`)).sort((a, b) => a[0].localeCompare(b[0]));
+          sel.innerHTML = solos.length ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('') : `<option value="">(no other standalone models available)</option>`;
+          if ($('#add-hop-btn')) $('#add-hop-btn').disabled = !solos.length;
+        }
+      }
       if (act === 'up') [hopState[idx - 1], hopState[idx]] = [hopState[idx], hopState[idx - 1]];
       if (act === 'down') [hopState[idx + 1], hopState[idx]] = [hopState[idx], hopState[idx + 1]];
       renderHopList();
@@ -7105,8 +7187,8 @@
       const head = limProv === 'google' ? '<tr><th>Row name</th><th>Label</th><th>Model ids</th><th>RPM</th><th>TPM</th><th>RPD</th><th title="AI Studio lists 0/0/0 on the free tier">Paid only</th><th></th></tr>' : '<tr><th>Base model</th><th>Free version</th><th>Free daily cap</th><th>On Premium Basic</th><th>Premium cost</th><th>Uncensored</th><th></th></tr>';
       const meta = limProv === 'literouter' ? `<div class="row" style="gap:12px;flex-wrap:wrap;margin:6px 0;">${[['freeContextTokens', 'Free context (tokens)'], ['basicDailyPremiumCredits', 'Basic daily premium credits'], ['basicMaxContextTokens', 'Basic max context']].map(([k, l]) => `<label>${l} <input type="number" min="0" data-meta="${k}" value="${lim.meta && lim.meta[k] != null ? lim.meta[k] : ''}"></label>`).join('')}</div>` : '';
       box.innerHTML = `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
-        <select id="lim-prov"><option value="google" ${limProv === 'google' ? 'selected' : ''}>Google AI Studio</option><option value="literouter" ${limProv === 'literouter' ? 'selected' : ''}>Literouter</option></select>
-        <span class="sync-result-note">snapshot from ${escapeHtml(lim.capturedAt || 'never')}. Saving also updates the numbers on your existing ${limProv === 'google' ? 'Google hops (RPM / TPM / RPD)' : 'Literouter :free hops (daily cap)'}.</span></div>${meta}
+        <button type="button" class="btn-secondary" id="lim-paste-btn" title="Paste the AI Studio rate-limit table to preview and sync automatically">📋 Paste AI Studio table to sync</button>
+        <span class="sync-result-note">snapshot from ${escapeHtml(lim.capturedAt || 'never')}. Saving also updates existing Google hops (RPM / TPM / RPD).</span></div>
         <div class="tp-wrap"><table><thead>${head}</thead><tbody>${lim.rows.map(limRowHtml).join('')}</tbody></table></div>
         <div class="row" style="gap:8px;margin-top:8px;align-items:center;"><button type="button" class="btn-secondary" id="lim-add">+ Add a row</button><button type="button" class="btn-primary" id="lim-save">Save</button><span class="sync-result-note" id="lim-msg">${msg || ''}</span></div>`;
     }
@@ -7118,10 +7200,7 @@
     async function loadLim() { lim = null; renderLim(); try { lim = await api('/admin/api/limits/table/' + limProv); } catch (e) { $('#tool-limits').innerHTML = `<div class="sync-result-note" style="color:var(--broken);">${escapeHtml(e.message || e)}</div>`; return; } renderLim(); }
     // Google-only buttons live inside the Google AI Studio provider tab (delegated so they survive tab re-renders).
     document.addEventListener('click', e => {
-      if (e.target.closest('[data-google-paste]')) {
-        const tl = $('#tool-limits'); if (tl) tl.hidden = true;
-        openLimitsPanel();
-      } else if (e.target.closest('[data-google-limits]')) {
+      if (e.target.closest('[data-google-limits]')) {
         limProv = 'google';
         const tl = $('#tool-limits'), mount = $('#google-limits-mount');
         if (!tl) return;
@@ -7129,6 +7208,8 @@
         if (show && mount) mount.appendChild(tl);
         tl.hidden = !show;
         if (show && !lim) loadLim();
+      } else if (e.target.id === 'lim-paste-btn') {
+        openLimitsPanel();
       }
     });
     $('#tool-limits').addEventListener('change', e => { if (e.target.id === 'lim-prov') { limProv = e.target.value; loadLim(); } });
