@@ -544,7 +544,9 @@
   .qu-rest[hidden] { display: none; }
   .qu-more { justify-self: start; margin-top: 8px; font-size: 12px; padding: 5px 10px; }
   /* Model cards: first row, then "show more rows" */
-  .cards-more { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 16px 14px; font-size: 12px; color: var(--text-faint); }
+  .cards-more { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 16px 14px; font-size: 12px; color: var(--text-faint); }
+  .cards-more.cards-more-top { padding: 8px 16px 6px; border-bottom: 1px solid var(--border); }
+  .cards-more .cap-chip { padding: 2px 8px; font-size: 11px; }
   .cards-more select { font-size: 12px; padding: 3px 6px; }
   .cards-more button { font-size: 12px; padding: 5px 10px; }
   .model-card.cap-hidden { display: none; }
@@ -3221,15 +3223,25 @@
       const shown = want === 'all' ? cards.length : Math.min(cards.length, cols * want);
       cards.slice(shown).forEach(c => c.classList.add('cap-hidden'));
       const leftRows = Math.ceil((cards.length - shown) / cols), step = Math.min(3, leftRows);
-      const opts = CARD_ROW_CHOICES.map(n => `<option value="${n}" ${want === n ? 'selected' : ''}>${n} row${n === 1 ? '' : 's'}</option>`).join('') + `<option value="all" ${want === 'all' ? 'selected' : ''}>all</option>`;
+      const pills = [...CARD_ROW_CHOICES, 'all'].map(n => {
+        const active = want === n ? ' on' : '';
+        const lbl = n === 'all' ? 'All' : String(n);
+        const title = n === 'all' ? 'Show all rows' : `Show ${n} row${n === 1 ? '' : 's'}`;
+        return `<button type="button" class="cap-chip${active}" data-cards-set="${escapeHtml(p)}" data-cards-val="${n}" title="${title}">${lbl}</button>`;
+      }).join('');
+      const topBar = document.createElement('div'); topBar.className = 'cards-more cards-more-top';
+      topBar.innerHTML = `<span>Showing ${shown} of ${cards.length}</span><span style="display:inline-flex;align-items:center;gap:4px;">Rows: ${pills}</span>`;
+      g.insertBefore(topBar, grid);
       const foot = document.createElement('div'); foot.className = 'cards-more';
-      foot.innerHTML = `<span>Showing ${shown} of ${cards.length}</span>${shown < cards.length ? `<button type="button" class="btn-secondary" data-cards-more="${escapeHtml(p)}" data-cols="${cols}">Show ${step} more row${step === 1 ? '' : 's'}</button>` : `<button type="button" class="btn-secondary" data-cards-less="${escapeHtml(p)}">Show fewer</button>`}<label>Show <select data-cards-rows="${escapeHtml(p)}">${opts}</select></label>`;
+      foot.innerHTML = `<span>Showing ${shown} of ${cards.length}</span>${shown < cards.length ? `<button type="button" class="btn-secondary" data-cards-more="${escapeHtml(p)}" data-cols="${cols}">Show ${step} more row${step === 1 ? '' : 's'}</button>` : `<button type="button" class="btn-secondary" data-cards-less="${escapeHtml(p)}">Show fewer</button>`}`;
       g.appendChild(foot);
     });
   }
   document.addEventListener('click', e => {
+    const setBtn = e.target.closest('[data-cards-set]');
     const more = e.target.closest('[data-cards-more]'), less = e.target.closest('[data-cards-less]');
-    if (more) { const p = more.dataset.cardsMore; const cur = cardRows[p] == null ? 1 : cardRows[p]; cardRows[p] = (cur === 'all' ? 1 : cur) + 3; saveCardRows(); applyCardCaps(); }
+    if (setBtn) { const p = setBtn.dataset.cardsSet, v = setBtn.dataset.cardsVal; cardRows[p] = v === 'all' ? 'all' : Number(v); saveCardRows(); applyCardCaps(); }
+    else if (more) { const p = more.dataset.cardsMore; const cur = cardRows[p] == null ? 1 : cardRows[p]; cardRows[p] = (cur === 'all' ? 1 : cur) + 3; saveCardRows(); applyCardCaps(); }
     else if (less) { delete cardRows[less.dataset.cardsLess]; saveCardRows(); applyCardCaps(); }
   });
   document.addEventListener('change', e => {
