@@ -3243,10 +3243,17 @@
   function scrollGroupTopIfShrank(p, prevShownCount) {
     const g = Array.from($$('#providers .provider-group[data-provider]')).find(el => el.dataset.provider === p);
     if (!g) return;
-    const nowShown = g.querySelectorAll(':scope > .model-cards > .model-card:not(.cap-hidden)').length;
-    if (nowShown < prevShownCount) {
-      const hdrH = ($('header.top') ? $('header.top').getBoundingClientRect().height : 57);
-      if (g.getBoundingClientRect().top < hdrH) g.scrollIntoView({ behavior: 'auto', block: 'start' });
+    const grid = g.querySelector(':scope > .model-cards');
+    const nowShown = grid ? grid.querySelectorAll(':scope > .model-card:not(.cap-hidden)').length : 0;
+    if (nowShown < prevShownCount && grid) {
+      const hdrH = $('header.top') ? $('header.top').getBoundingClientRect().height : 57;
+      const topBar = g.querySelector(':scope > .cards-more-top');
+      const stickyBottom = hdrH + (topBar ? topBar.getBoundingClientRect().height : 0);
+      // Only scroll back to the group top when ALL remaining rows ended up scrolled off-screen above the sticky bar.
+      // If any surviving row is still visible (e.g. viewing rows 3-4 and clicking 6 or 3), stay right where you are.
+      if (grid.getBoundingClientRect().bottom <= stickyBottom + 24) {
+        g.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
     }
   }
   document.addEventListener('click', e => {
