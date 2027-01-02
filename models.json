@@ -25,11 +25,13 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "pdf"
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "gemma-4-31b-g": {
@@ -155,11 +157,14 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "pdf",
+        "video"
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "gemini-flash-g": {
@@ -178,7 +183,8 @@
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "gemini-2.5-flash-g": {
@@ -197,7 +203,8 @@
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "gemini-3.8-flash-g": {
@@ -499,7 +506,17 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "ocrQuality": "partial"
+    }
   },
   "minimax-m2.5-free-lr": {
     "model": "minimax-m2.5:free",
@@ -555,7 +572,17 @@
     "reasoningSchema": null,
     "reasoning": {},
     "status": "active",
-    "poolType": "renewable"
+    "poolType": "renewable",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "ocrQuality": "partial"
+    }
   },
   "kimi-k2.7-code-cheap-free-lr": {
     "model": "kimi-k2.7-code-cheap:free",
@@ -653,11 +680,13 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "gemini-2.5-flash-lite-g": {
@@ -689,7 +718,8 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "output": [
         "text"
@@ -731,11 +761,13 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "stepfun-ai-step-5-preview-nv": {
@@ -812,7 +844,8 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "output": [
         "text"
@@ -1088,7 +1121,8 @@
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "spotless"
     }
   },
   "openai-gpt-oss-120b-gq": {
@@ -1205,11 +1239,13 @@
     "info": {
       "input": [
         "text",
-        "image"
+        "image",
+        "pdf"
       ],
       "output": [
         "text"
-      ]
+      ],
+      "ocrQuality": "partial"
     }
   },
   "starcoder2-15b-nv": {
@@ -1722,6 +1758,268 @@
           }
         }
       }
+    }
+  },
+  "ocr-pool": {
+    "provider": "zai",
+    "model": "glm-4.6v-flash",
+    "status": "active",
+    "poolType": "unlimited",
+    "poolPriority": 20,
+    "maxConcurrent": 1,
+    "fallback": {
+      "provider": "groq",
+      "model": "qwen/qwen3.8-27b",
+      "status": "active",
+      "poolType": "renewable",
+      "poolPriority": 16,
+      "fallback": {
+        "provider": "google",
+        "model": "gemini-3.1-flash-lite",
+        "status": "active",
+        "poolType": "renewable",
+        "poolPriority": 10,
+        "rpm": 15,
+        "tpm": 250000,
+        "rpd": 500,
+        "fallback": {
+          "provider": "google",
+          "model": "gemini-3.5-flash-lite",
+          "status": "active",
+          "poolType": "renewable",
+          "poolPriority": 9,
+          "rpm": 15,
+          "tpm": 250000,
+          "rpd": 500,
+          "fallback": {
+            "provider": "google",
+            "model": "gemini-2.5-flash",
+            "status": "active",
+            "poolType": "renewable",
+            "poolPriority": 6,
+            "rpm": 5,
+            "tpm": 250000,
+            "rpd": 20,
+            "fallback": {
+              "provider": "google",
+              "model": "gemini-3.1-flash-lite-preview",
+              "status": "active",
+              "poolType": "renewable",
+              "poolPriority": 6,
+              "rpm": 15,
+              "tpm": 250000,
+              "rpd": 500,
+              "fallback": {
+                "provider": "google",
+                "model": "gemini-3-flash-preview",
+                "status": "active",
+                "poolType": "renewable",
+                "poolPriority": 5,
+                "rpm": 5,
+                "tpm": 250000,
+                "rpd": 20
+              }
+            }
+          }
+        }
+      }
+    },
+    "custom": true,
+    "strategy": "pool",
+    "poolModalities": [
+      "image"
+    ],
+    "notes": "Specialist-first image OCR pool: unlimited Z.ai -> fast Groq Qwen -> Gemini Flash Lite escalation -> scarce Gemini Flash. Bad OCR models and Gemma 4 excluded.",
+    "info": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": false
+    }
+  },
+  "pdf-pool": {
+    "provider": "zai",
+    "model": "glm-4.6v-flash",
+    "status": "active",
+    "poolType": "unlimited",
+    "poolPriority": 20,
+    "maxConcurrent": 1,
+    "fallback": {
+      "provider": "literouter",
+      "model": "qwen3.8-27b:free",
+      "status": "active",
+      "poolType": "renewable",
+      "poolPriority": 15,
+      "maxConcurrent": 1,
+      "fallback": {
+        "provider": "google",
+        "model": "gemini-3.1-flash-lite-preview",
+        "status": "active",
+        "poolType": "renewable",
+        "poolPriority": 10,
+        "rpm": 15,
+        "tpm": 250000,
+        "rpd": 500,
+        "fallback": {
+          "provider": "google",
+          "model": "gemini-3.1-flash-lite",
+          "status": "active",
+          "poolType": "renewable",
+          "poolPriority": 9,
+          "rpm": 15,
+          "tpm": 250000,
+          "rpd": 500,
+          "fallback": {
+            "provider": "google",
+            "model": "gemini-3.5-flash-lite",
+            "status": "active",
+            "poolType": "renewable",
+            "poolPriority": 8,
+            "rpm": 15,
+            "tpm": 250000,
+            "rpd": 500,
+            "fallback": {
+              "provider": "google",
+              "model": "gemini-3.5-flash",
+              "status": "active",
+              "poolType": "renewable",
+              "poolPriority": 5,
+              "rpm": 5,
+              "tpm": 250000,
+              "rpd": 20
+            }
+          }
+        }
+      }
+    },
+    "custom": true,
+    "strategy": "pool",
+    "poolModalities": [
+      "pdf"
+    ],
+    "notes": "Specialist-first PDF pool: unlimited Z.ai (file) -> LiteRouter Qwen (file) -> Gemini (auto-translated to image_url data URI).",
+    "info": {
+      "input": [
+        "text",
+        "pdf"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": false
+    }
+  },
+  "audio-pool": {
+    "provider": "google",
+    "model": "gemini-3.1-flash-lite",
+    "status": "active",
+    "poolType": "renewable",
+    "poolPriority": 20,
+    "rpm": 15,
+    "tpm": 250000,
+    "rpd": 500,
+    "fallback": {
+      "provider": "google",
+      "model": "gemini-3.5-flash-lite",
+      "status": "active",
+      "poolType": "renewable",
+      "poolPriority": 16,
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500,
+      "fallback": {
+        "provider": "nvidia",
+        "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "status": "active",
+        "poolType": "unlimited",
+        "poolPriority": 10,
+        "fallback": {
+          "provider": "google",
+          "model": "gemini-3.5-flash",
+          "status": "active",
+          "poolType": "renewable",
+          "poolPriority": 5,
+          "rpm": 5,
+          "tpm": 250000,
+          "rpd": 20
+        }
+      }
+    },
+    "custom": true,
+    "strategy": "pool",
+    "poolModalities": [
+      "audio"
+    ],
+    "notes": "Audio transcription pool: fast Gemini Flash Lite -> unlimited NIM Nemotron Nano Omni (verbatim digits, ~67s) -> Gemini 3.5 Flash.",
+    "info": {
+      "input": [
+        "text",
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": false
+    }
+  },
+  "video-pool": {
+    "provider": "google",
+    "model": "gemini-3.1-flash-lite-preview",
+    "status": "active",
+    "poolType": "renewable",
+    "poolPriority": 20,
+    "rpm": 15,
+    "tpm": 250000,
+    "rpd": 500,
+    "fallback": {
+      "provider": "google",
+      "model": "gemini-3.1-flash-lite",
+      "status": "active",
+      "poolType": "renewable",
+      "poolPriority": 14,
+      "rpm": 15,
+      "tpm": 250000,
+      "rpd": 500,
+      "fallback": {
+        "provider": "google",
+        "model": "gemini-3.5-flash-lite",
+        "status": "active",
+        "poolType": "renewable",
+        "poolPriority": 12,
+        "rpm": 15,
+        "tpm": 250000,
+        "rpd": 500,
+        "fallback": {
+          "provider": "google",
+          "model": "gemini-3.5-flash",
+          "status": "active",
+          "poolType": "renewable",
+          "poolPriority": 6,
+          "rpm": 5,
+          "tpm": 250000,
+          "rpd": 20
+        }
+      }
+    },
+    "custom": true,
+    "strategy": "pool",
+    "poolModalities": [
+      "video"
+    ],
+    "notes": "Video pool: Gemini models via image_url data:video/mp4 (auto-translated from file parts). Silent-ignore providers excluded.",
+    "info": {
+      "input": [
+        "text",
+        "video"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": false
     }
   }
 }

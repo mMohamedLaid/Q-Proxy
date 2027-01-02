@@ -1088,7 +1088,9 @@
   </section>
 
   <section class="admin-only" id="pool-section" data-collapse="pool">
-    <div class="section-head"><h2>Worker pool &amp; hands-off</h2><span class="count split"><span id="pool-count"></span><button type="button" class="btn-secondary" id="pool-refresh-btn" style="padding:3px 9px;font-size:11px;">Refresh</button></span></div>
+    <div class="section-head"><h2>Task pools &amp; hands-off</h2><span class="count split"><span id="pool-count"></span><button type="button" class="btn-secondary" id="pool-new-btn" style="padding:3px 9px;font-size:11px;">+ New pool</button><button type="button" class="btn-secondary" id="pool-refresh-btn" style="padding:3px 9px;font-size:11px;">Refresh</button></span></div>
+    <div class="acct-hint" style="margin-bottom:8px;"><b>Pools</b> (<code>strategy: "pool"</code>) pick the best healthy, eligible model for a job (coding, OCR, PDF, audio, video) using live headroom &amp; modality gates — separate from <b>Custom bundles</b> (same-model fallback chains). Newly added non-paid models auto-probe in the background and join matching pools automatically.</div>
+    <div id="pool-editor" hidden style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);"></div>
     <div id="pool-body"><div class="empty-note">Loading live pool order…</div></div>
   </section>
 
@@ -1437,6 +1439,8 @@
   let showBundlesInProviders = typeof savedPrefs.showBundlesInProviders === 'boolean' ? savedPrefs.showBundlesInProviders : true;
   let lastBundleLiveOrder = {};
   let lastPoolData = null;
+  let lastProbeStatus = {};
+  let probePollTimer = null;
   let lastExpiringMap = {};
   let reasoningSchemas = {};
   const syncState = {};
@@ -2834,10 +2838,12 @@
         ${aggregate ? '' : healthChip}
         ${!aggregate && entry.reasoningSchema ? `<span class="badge rate-limited">reasoning: ${escapeHtml(entry.reasoningSchema)}</span>` : ''}
         ${!aggregate && lastExpiringMap[`${entry.provider}|${entry.provider === 'google' ? String(entry.model).replace(/^models\//i, '') : entry.model}`] ? (() => { const ex = lastExpiringMap[`${entry.provider}|${entry.provider === 'google' ? String(entry.model).replace(/^models\//i, '') : entry.model}`]; return `<span class="badge rate-limited" title="${escapeHtml(String(ex.remaining))}/${escapeHtml(String(ex.cap))} left · ${escapeHtml(String(ex.awakeMinLeft))}m awake until reset${ex.wontFinish ? ' — cannot finish before reset' : ''}">↻ expiring · ${escapeHtml(String(ex.awakeMinLeft))}m</span>`; })() : ''}
-        ${entry.custom ? `<span class="badge rate-limited">${entry.strategy === 'pool' ? '⚡ worker pool' : '🗂 custom bundle'}</span>` : ''}
+        ${!aggregate && !USER_MODE ? renderProbeChip(id, entry) : ''}
+        ${entry.strategy === 'pool' ? `<span class="badge active">⚡ task pool</span>` : (entry.custom ? `<span class="badge rate-limited">🗂 custom bundle</span>` : '')}
         ${USER_MODE && currentMine[id] ? `<span class="badge rate-limited" title="You made this bundle; only you can use it">✎ yours</span>` : (Array.isArray(entry.private) && entry.private.length ? `<span class="badge rate-limited" title="Only these users (and the Admin) can see and call this model">🔒 private: ${escapeHtml(entry.private.join(', '))}</span>` : '')}
         <span class="card-actions">
           ${USER_MODE && currentMine[id] ? `<button type="button" class="btn-secondary mine-edit-btn" data-mine-edit="${escapeHtml(id)}">Edit</button><button type="button" class="btn-secondary mine-del-btn" data-mine-del="${escapeHtml(id)}">Delete</button>` : ''}
+          ${!USER_MODE && !aggregate && !entry.custom && entry.strategy !== 'pool' && item.kind === 'chat' && !cls.isProtected ? `<button type="button" class="btn-secondary probe-btn" style="padding:3px 7px;font-size:11px;" data-probe="${escapeHtml(id)}" title="Auto-probe image / PDF / audio / video capabilities, update verified tags, and join matching pools">🧪 Probe</button>` : ''}
           ${hops.length === 1 ? `<button class="test-hop-btn" data-test="${escapeHtml(id)}" data-hop="0" title="Open this model's settings with the test area ready">🧪 Test</button>` : ''}
           <button class="edit-btn" data-edit="${escapeHtml(id)}">Edit</button>
           <button class="del-btn" data-del="${escapeHtml(id)}">Remove</button>
@@ -2875,7 +2881,32 @@
     }));
     $$('.del-btn').forEach(btn => btn.addEventListener('click', onDeleteModel));
     $$('.test-hop-btn').forEach(btn => btn.addEventListener('click', e => { const id = btn.getAttribute('data-test'); openForm(id, currentModels[id], { testHop: Number(btn.getAttribute('data-hop')) }); }));
-    $$('.edit-btn').forEach(btn => btn.addEventListener('click', e => openForm(e.target.getAttribute('data-edit'), currentModels[e.target.getAttribute('data-edit')])));
+    $$('.probe-btn').forEach(btn => btn.addEventListener('click', async e => {
+      const id = e.currentTarget.getAttribute('data-probe');
+      if (!id) return;
+      e.currentTarget.disabled = true;
+      try {
+        const r = await api('/admin/api/models/' + encodeURIComponent(id) + '/probe', { method: 'POST', body: {} });
+        if (r && r.status) lastProbeStatus[id] = r.status;
+        startProbePoller();
+        renderProviders(currentModels, lastRenderUsageIndex);
+      } catch (err) {
+        alert('Probe failed to start: ' + err.message);
+        e.currentTarget.disabled = false;
+      }
+    }));
+    $$('.edit-btn').forEach(btn => btn.addEventListener('click', e => {
+      const id = e.currentTarget.getAttribute('data-edit');
+      const ent = currentModels[id];
+      if (ent && ent.strategy === 'pool' && !USER_MODE) {
+        const sec = $('#pool-section');
+        if (sec && sec.classList.contains('collapsed')) sec.classList.remove('collapsed');
+        openPoolEditor(id);
+        sec && sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      openForm(id, ent);
+    }));
     $$('.sync-btn').forEach(btn => btn.addEventListener('click', onSync));
     $$('.sync-item-btn').forEach(btn => btn.addEventListener('click', onSyncAction));
     $$('[data-sync-detect-act]').forEach(btn => btn.addEventListener('click', onSyncDetectAction));
@@ -2967,6 +2998,10 @@
 
     const groups = {};
     filtered.forEach(item => {
+      if (item.entry.strategy === 'pool') {
+        (groups.__pools__ = groups.__pools__ || []).push(item);
+        return;
+      }
       if (item.entry.custom) {
         (groups.__custom__ = groups.__custom__ || []).push(item);
         if (!showBundlesInProviders) return;
@@ -2987,7 +3022,7 @@
     // name, rather than silently disappearing. Sort by current count first
     // so busy providers stay near the front; alphabetical breaks ties,
     // including the common case of several providers sitting at 0.
-    const allKnownProviders = Array.from(new Set([...Object.keys(PROVIDER_LABELS), ...Object.keys(groups)])).filter(k => k !== '__custom__');
+    const allKnownProviders = Array.from(new Set([...Object.keys(PROVIDER_LABELS), ...Object.keys(groups)])).filter(k => k !== '__custom__' && k !== '__pools__');
     const order = allKnownProviders.sort((a, b) => (groups[b]?.length || 0) - (groups[a]?.length || 0) || a.localeCompare(b));
     const hiddenVerifiedDep = explicitlyWantsDeprecated() ? 0 : allItems.filter(item => canSee(item.entry) && (item.entry.status || 'active') === 'deprecated' && item.entry.deprecatedVerified === true).length;
     const hiddenByType = filterState.kinds.size > 0 ? allItems.filter(item => canSee(item.entry) && !filterState.kinds.has(item.kind) && !(!explicitlyWantsDeprecated() && (item.entry.status || 'active') === 'deprecated' && item.entry.deprecatedVerified === true)).length : 0;
@@ -3004,17 +3039,17 @@
       return;
     }
 
-    const tabOrder = ['__all__', ...order, ...(groups.__custom__ ? ['__custom__'] : [])];
+    const tabOrder = ['__all__', ...order, ...(groups.__custom__ ? ['__custom__'] : []), ...(groups.__pools__ ? ['__pools__'] : [])];
     if (!tabOrder.includes(providerTab)) providerTab = '__all__';
     $('#provider-tabs').innerHTML = tabOrder.map(provider => {
-      const label = provider === '__all__' ? 'All' : provider === '__custom__' ? '🗂 Custom bundles' : (PROVIDER_LABELS[provider] || provider);
+      const label = provider === '__all__' ? 'All' : provider === '__custom__' ? '🗂 Custom bundles' : provider === '__pools__' ? '⚡ Pools' : (PROVIDER_LABELS[provider] || provider);
       const count = provider === '__all__'
-        ? (showBundlesInProviders ? filtered.length : filtered.filter(i => !i.entry.custom).length)
+        ? filtered.filter(i => i.entry.strategy !== 'pool' && (showBundlesInProviders || !i.entry.custom)).length
         : (groups[provider]?.length || 0);
       return `<button type="button" class="provider-tab-btn ${providerTab === provider ? 'active' : ''}" data-provider-tab="${provider}">
-        ${provider === '__all__' || provider === '__custom__' ? '' : providerBadge(provider)}${escapeHtml(label)} (${count})
+        ${provider === '__all__' || provider === '__custom__' || provider === '__pools__' ? '' : providerBadge(provider)}${escapeHtml(label)} (${count})
       </button>`;
-    }).join('') + (providerTab !== '__custom__'
+    }).join('') + (providerTab !== '__custom__' && providerTab !== '__pools__'
       ? `<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">`
         + (groups.__custom__ ? `<button type="button" class="cap-chip ${showBundlesInProviders ? 'on' : ''}" id="toggle-show-bundles" title="Show or hide custom bundles inside All and per-provider tabs">🗂 Show bundles</button>` : '')
         + (providerTab === '__all__' ? `<button type="button" class="cap-chip ${groupByProvider ? 'on' : ''}" id="toggle-group-provider" title="Split the All tab by provider, or turn off for one flat list sorted across every provider">⊞ Group by provider</button>` : '')
@@ -3046,6 +3081,18 @@
     // whichever provider their first hop happens to use, so they get one
     // flat list with no sync button (there's no single provider to sync
     // against) instead of being folded into that provider's section.
+    if (providerTab === '__pools__') {
+      const items = sortModelItems(groups.__pools__ || []);
+      $('#providers').innerHTML = `<div class="provider-group" data-provider="__pools__">
+        <div class="provider-group-head"><span class="pname">⚡ Task pools <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span>${USER_MODE ? '' : `<button type="button" class="btn-secondary" id="pools-tab-new-btn" style="padding:3px 9px;font-size:11px;">+ New pool</button>`}</div>
+        <div class="model-cards">${items.map(item => renderModelCard(item)).join('') || '<div class="empty-note">No pools yet.</div>'}</div>
+      </div>`;
+      const nb = $('#pools-tab-new-btn');
+      if (nb) nb.addEventListener('click', () => { const sec = $('#pool-section'); sec && sec.classList.remove('collapsed'); openPoolEditor(null); sec && sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      bindModelCardEvents();
+      applyCardCaps();
+      return;
+    }
     if (providerTab === '__custom__') {
       const items = sortModelItems(groups.__custom__ || []);
       $('#providers').innerHTML = `<div class="provider-group" data-provider="__custom__">
@@ -3058,7 +3105,7 @@
     }
     const isAllTab = providerTab === '__all__';
     if (isAllTab && !groupByProvider) {
-      const items = sortModelItems(showBundlesInProviders ? filtered : filtered.filter(item => !item.entry.custom));
+      const items = sortModelItems(filtered.filter(item => item.entry.strategy !== 'pool' && (showBundlesInProviders || !item.entry.custom)));
       $('#providers').innerHTML = `<div class="provider-group" data-provider="__all__">
         <div class="provider-group-head"><span class="pname">All models <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></div>
         <div class="model-cards">${items.map(item => renderModelCard(item, null)).join('')}</div>
@@ -3240,13 +3287,21 @@
           <td><button type="button" class="btn-secondary pool-excl-btn" style="padding:2px 8px;font-size:11px;" data-pool-key="${escapeHtml(r.key)}" data-pool-excl="${r.excluded ? '0' : '1'}">${r.excluded ? 'Allow' : 'Exclude'}</button></td>
         </tr>`;
       }).join('');
-      return `<div style="margin-bottom:10px;">
-        <div style="font-weight:600;margin-bottom:6px;font-family:var(--font-mono);">${escapeHtml(pid)} <span style="color:var(--text-faint);font-weight:400;font-size:11px;">(live sample: 1,000 tok · tools=true · text-only; image calls auto-filter non-vision hops)</span></div>
+      const meta = (lastPoolData.poolMeta && lastPoolData.poolMeta[pid]) || {};
+      const modTxt = Array.isArray(meta.modalities) && meta.modalities.length ? `requires: ${meta.modalities.join(', ')}` : 'generalist / text';
+      return `<div style="margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+          <span style="font-weight:600;font-family:var(--font-mono);">⚡ ${escapeHtml(pid)}</span>
+          <span class="badge active">${escapeHtml(modTxt)}</span>
+          <button type="button" class="btn-secondary pool-edit-btn" style="padding:2px 8px;font-size:11px;" data-pool-edit="${escapeHtml(pid)}">Edit pool</button>
+        </div>
+        ${meta.notes ? `<div style="font-size:11.5px;color:var(--text-faint);margin-bottom:4px;">${escapeHtml(meta.notes)}</div>` : ''}
         <div style="overflow-x:auto;"><table class="usage-table" style="width:100%;"><thead><tr><th>Live</th><th>Hop</th><th>State</th><th>Score</th><th>In-flight</th><th>TPM room</th><th>Spare</th><th>Margin</th><th>EWMA</th><th>Hands off</th></tr></thead><tbody>${trs}</tbody></table></div>
       </div>`;
     }).join('');
     body.innerHTML = html;
-    $$('.pool-excl-btn').forEach(btn => btn.addEventListener('click', async () => {
+    $$('.pool-edit-btn', body).forEach(btn => btn.addEventListener('click', () => openPoolEditor(btn.getAttribute('data-pool-edit'))));
+    $$('.pool-excl-btn', body).forEach(btn => btn.addEventListener('click', async () => {
       const key = btn.getAttribute('data-pool-key');
       const excluded = btn.getAttribute('data-pool-excl') === '1';
       btn.disabled = true;
@@ -3259,6 +3314,135 @@
       }
     }));
   }
+  function renderProbeChip(id, entry) {
+    const st = lastProbeStatus[id];
+    const ap = entry && entry.autoProbe;
+    if (st && st.state === 'running') {
+      return `<span class="badge rate-limited" title="Auto-probing modalities in background">⏳ probing ${escapeHtml(st.current || '…')}</span>`;
+    }
+    if (st && st.state === 'skipped' && st.skippedReason === 'preserve-daily-budget') {
+      return `<span class="badge" title="${escapeHtml(st.message || 'Skipped auto-probe to protect daily quota')}">🧪 probe skipped</span>`;
+    }
+    const resMap = (st && st.state === 'done' && st.results)
+      ? Object.fromEntries(Object.entries(st.results).map(([k, v]) => [k, v.verdict]))
+      : (ap && ap.results ? ap.results : null);
+    if (!resMap) return '';
+    const icon = (v) => v === 'pass' ? '✓' : v === 'partial' ? '~' : (v === 'silent-ignore' || v === 'reject' || v === 'fail') ? '✗' : '?';
+    const short = { image: 'img', pdf: 'pdf', audio: 'aud', video: 'vid' };
+    const bits = ['image', 'pdf', 'audio', 'video'].filter(k => resMap[k]).map(k => `${short[k]}${icon(resMap[k])}`).join(' ');
+    const joined = st && Array.isArray(st.addedPools) && st.addedPools.length ? ` · joined ${st.addedPools.join(', ')}` : '';
+    return bits ? `<span class="badge active" title="Last auto-probe: ${escapeHtml(JSON.stringify(resMap))}${escapeHtml(joined)}">🧪 ${escapeHtml(bits)}</span>` : '';
+  }
+  async function loadProbes() {
+    if (USER_MODE) return;
+    try {
+      const r = await api('/admin/api/probes');
+      const prevRunning = Object.values(lastProbeStatus).some(p => p && p.state === 'running');
+      lastProbeStatus = (r && r.probes) || {};
+      const nowRunning = Object.values(lastProbeStatus).some(p => p && p.state === 'running');
+      if (nowRunning) startProbePoller();
+      else if (prevRunning) {
+        if (probePollTimer) { clearInterval(probePollTimer); probePollTimer = null; }
+        const m = await api('/admin/api/models');
+        currentModels = m.models;
+        await loadPool();
+      }
+      if (currentModels && Object.keys(currentModels).length) renderProviders(currentModels, lastRenderUsageIndex);
+    } catch (_) {}
+  }
+  function startProbePoller() {
+    if (probePollTimer) return;
+    probePollTimer = setInterval(() => { loadProbes(); }, 2500);
+  }
+  function openPoolEditor(poolId) {
+    const box = $('#pool-editor');
+    if (!box) return;
+    const isNew = !poolId;
+    const existing = !isNew ? (currentModels[poolId] || null) : null;
+    const hops = existing ? flattenHops(existing).map(h => ({ ...h })) : [];
+    const reqMods = new Set(existing && Array.isArray(existing.poolModalities) ? existing.poolModalities : (existing && Array.isArray(existing.info?.input) ? existing.info.input.filter(x => x !== 'text') : []));
+    const soloOpts = Object.entries(currentModels || {})
+      .filter(([mid, e]) => e && !e.custom && !e.fallback && e.strategy !== 'pool' && (e.status || 'active') === 'active')
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    const draw = () => {
+      const hopRows = hops.length
+        ? hops.map((h, i) => `<tr>
+            <td>#${i + 1}</td>
+            <td>${providerModelBadge(h.provider, h.model)}<code style="font-size:11px;">${escapeHtml(h.provider + '/' + h.model)}</code></td>
+            <td><input type="number" step="0.5" min="0.5" data-pe-pri="${i}" value="${escapeHtml(String(h.poolPriority || ''))}" placeholder="auto" style="width:5.5em;"></td>
+            <td><input type="number" step="1" min="0" data-pe-conc="${i}" value="${escapeHtml(String(h.maxConcurrent || ''))}" placeholder="auto" style="width:5em;"></td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn-secondary" style="padding:2px 6px;font-size:11px;" data-pe-up="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" class="btn-secondary" style="padding:2px 6px;font-size:11px;" data-pe-dn="${i}" ${i === hops.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" class="btn-secondary" style="padding:2px 6px;font-size:11px;" data-pe-rm="${i}">✕</button>
+            </td>
+          </tr>`).join('')
+        : `<tr><td colspan="5" class="empty-note">Pick a model below and click "+ Add hop".</td></tr>`;
+      box.hidden = false;
+      box.innerHTML = `
+        <div class="form-grid">
+          <div class="field"><label>Pool ID</label><input type="text" id="pool-ed-id" value="${escapeHtml(poolId || '')}" placeholder="e.g. ocr-pool" ${isNew ? '' : 'readonly'}></div>
+          <div class="field"><label>Required modalities (blank = generalist/text)</label>
+            <div style="display:flex;gap:10px;padding-top:6px;flex-wrap:wrap;">
+              ${['image', 'pdf', 'audio', 'video'].map(m => `<label class="check-label"><input type="checkbox" data-pe-mod="${m}" ${reqMods.has(m) ? 'checked' : ''}> ${m}</label>`).join('')}
+            </div>
+          </div>
+          <div class="field" style="grid-column:1 / -1;"><label>Notes</label><input type="text" id="pool-ed-notes" value="${escapeHtml((existing && existing.notes) || '')}" placeholder="What this pool is for"></div>
+        </div>
+        <div style="overflow-x:auto;margin-top:8px;"><table class="usage-table" style="width:100%;"><thead><tr><th>#</th><th>Hop</th><th>Priority</th><th>Max conc.</th><th></th></tr></thead><tbody>${hopRows}</tbody></table></div>
+        <div class="row mt8" style="gap:8px;flex-wrap:wrap;">
+          <select id="pool-ed-pick" style="max-width:340px;">${soloOpts.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} (${escapeHtml(e.provider)})</option>`).join('')}</select>
+          <button type="button" class="btn-secondary" id="pool-ed-add">+ Add hop</button>
+          <button type="button" class="btn-primary" id="pool-ed-save">Save pool</button>
+          <button type="button" class="btn-secondary" id="pool-ed-cancel">Cancel</button>
+          <span class="sync-result-note" id="pool-ed-status"></span>
+        </div>`;
+      $$('[data-pe-mod]', box).forEach(cb => cb.addEventListener('change', () => { if (cb.checked) reqMods.add(cb.dataset.peMod); else reqMods.delete(cb.dataset.peMod); }));
+      $$('[data-pe-pri]', box).forEach(inp => inp.addEventListener('input', () => { const v = Number(inp.value); if (v > 0) hops[inp.dataset.pePri].poolPriority = v; else delete hops[inp.dataset.pePri].poolPriority; }));
+      $$('[data-pe-conc]', box).forEach(inp => inp.addEventListener('input', () => { const v = Number(inp.value); if (v > 0) hops[inp.dataset.peConc].maxConcurrent = Math.round(v); else delete hops[inp.dataset.peConc].maxConcurrent; }));
+      $$('[data-pe-up]', box).forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.peUp); if (i > 0) { [hops[i - 1], hops[i]] = [hops[i], hops[i - 1]]; draw(); } }));
+      $$('[data-pe-dn]', box).forEach(b => b.addEventListener('click', () => { const i = Number(b.dataset.peDn); if (i < hops.length - 1) { [hops[i + 1], hops[i]] = [hops[i], hops[i + 1]]; draw(); } }));
+      $$('[data-pe-rm]', box).forEach(b => b.addEventListener('click', () => { hops.splice(Number(b.dataset.peRm), 1); draw(); }));
+      $('#pool-ed-add', box).addEventListener('click', () => {
+        const mid = $('#pool-ed-pick', box).value;
+        const e = currentModels[mid];
+        if (!e) return;
+        hops.push({
+          provider: e.provider, model: e.model, status: 'active', poolType: e.poolType || 'renewable',
+          ...(e.rpm ? { rpm: e.rpm } : {}), ...(e.tpm ? { tpm: e.tpm } : {}), ...(e.rpd ? { rpd: e.rpd } : {}),
+          ...(e.dailyCap ? { dailyCap: e.dailyCap } : {}), ...(e.tpmLimit ? { tpmLimit: e.tpmLimit } : {}),
+          ...(e.provider === 'zai' || e.provider === 'literouter' ? { maxConcurrent: 1 } : {}),
+        });
+        draw();
+      });
+      $('#pool-ed-cancel', box).addEventListener('click', () => { box.hidden = true; box.innerHTML = ''; });
+      $('#pool-ed-save', box).addEventListener('click', async () => {
+        const id = ($('#pool-ed-id', box).value || '').trim();
+        const st = $('#pool-ed-status', box);
+        if (!id) { st.textContent = '⚠ Enter a pool ID.'; return; }
+        if (!hops.length) { st.textContent = '⚠ Add at least one hop.'; return; }
+        const modsArr = [...reqMods];
+        const nested = hops.slice().reverse().reduce((acc, h) => {
+          const copy = { ...h }; delete copy.fallback;
+          return acc ? { ...copy, fallback: acc } : copy;
+        }, null);
+        nested.custom = true;
+        nested.strategy = 'pool';
+        nested.notes = ($('#pool-ed-notes', box).value || '').trim();
+        if (modsArr.length) nested.poolModalities = modsArr; else delete nested.poolModalities;
+        nested.info = { ...(nested.info || {}), input: ['text', ...modsArr], output: ['text'], tools: modsArr.length === 0 };
+        st.textContent = 'Saving…';
+        try {
+          await api('/admin/api/models', { method: 'POST', body: { id, entry: nested, autoProbe: false } });
+          box.hidden = true; box.innerHTML = '';
+          await loadAll();
+        } catch (err) {
+          st.textContent = '⚠ ' + (err.message || err);
+        }
+      });
+    };
+    draw();
+  }
   async function loadPool() {
     if (USER_MODE) return;
     try {
@@ -3270,6 +3454,8 @@
   }
   const poolRefBtn = $('#pool-refresh-btn');
   if (poolRefBtn) poolRefBtn.addEventListener('click', loadPool);
+  const poolNewBtn = $('#pool-new-btn');
+  if (poolNewBtn) poolNewBtn.addEventListener('click', () => openPoolEditor(null));
 
   function renderUsage(usage) {
     const cards = [];
@@ -4561,8 +4747,9 @@
           ? `Add "${model}" as a new ${PROVIDER_LABELS[provider] || provider} model entry, using the reasoning config you just scanned?`
           : `Add "${model}" as a new ${PROVIDER_LABELS[provider] || provider} model entry?`;
         if (!confirm(confirmMsg)) return;
-        await api('/admin/api/sync/' + provider + '/add', { method: 'POST', body: reasoningOverride ? { model, reasoningOverride } : { model } });
+        const addRes = await api('/admin/api/sync/' + provider + '/add', { method: 'POST', body: reasoningOverride ? { model, reasoningOverride } : { model } });
         delete syncDetectState[syncDetectKey(provider, model)];
+        if (addRes && addRes.autoProbeQueued) startProbePoller();
       } else if (act === 'remove') {
         if (!confirm(`Remove configured ${PROVIDER_LABELS[provider] || provider} hop "${model}" wherever it appears?`)) return;
         await api('/admin/api/sync/' + provider + '/remove', { method: 'POST', body: { model } });
@@ -6063,10 +6250,12 @@
       const syncFailed = result.githubSync && result.githubSync.ok === false && !result.githubSync.skipped;
       const soloIds = Array.isArray(result.createdStandalone) ? result.createdStandalone.map(c => c.id) : [];
       const soloMsg = soloIds.length ? ` Also added standalone: ${soloIds.join(', ')}.` : '';
+      const probeMsg = result.autoProbeQueued ? ' Auto-probing capabilities in background…' : '';
+      if (result.autoProbeQueued) startProbePoller();
       status.style.color = syncFailed ? 'var(--broken)' : 'var(--free)';
       status.textContent = syncFailed
         ? `Saved "${id}" locally, but GitHub sync failed (${result.githubSync.error || 'unknown error'}) — this WILL be lost on the next restart.`
-        : (result.renamedFrom ? `Renamed "${result.renamedFrom}" to "${id}".` : `Saved "${id}".`) + soloMsg;
+        : (result.renamedFrom ? `Renamed "${result.renamedFrom}" to "${id}".` : `Saved "${id}".`) + soloMsg + probeMsg;
       await loadAll();
       if (!syncFailed) setTimeout(closeForm, 800);
     } catch (err) {
@@ -6537,6 +6726,7 @@
     await loadUserActivity();
     await loadLogs(true);
     loadPool();
+    loadProbes();
     loadLimitsStatus();
     loadDefaults();
     if ($('#log-auto-refresh').checked) startLogAutoRefresh();

@@ -2899,15 +2899,62 @@ function isHopExcludedFromPool(hop, excludedArr) {
   if (!hop || !Array.isArray(excludedArr) || !excludedArr.length) return false;
   return excludedArr.includes(poolKeyOf(hop)) || excludedArr.includes(`${hop.provider}|*`);
 }
-function hasImageParts(req) {
+function detectRequestModalities(req) {
+  const mods = new Set();
   const msgs = req && Array.isArray(req.messages) ? req.messages : [];
   for (const m of msgs) {
     if (!Array.isArray(m?.content)) continue;
     for (const p of m.content) {
-      if (p && typeof p === 'object' && (p.type === 'image_url' || p.type === 'image')) return true;
+      if (!p || typeof p !== 'object') continue;
+      if (p.type === 'image_url' || p.type === 'image') {
+        const url = String(p.image_url?.url || p.url || '').toLowerCase();
+        if (url.startsWith('data:application/pdf')) mods.add('pdf');
+        else if (url.startsWith('data:video/')) mods.add('video');
+        else if (url.startsWith('data:audio/')) mods.add('audio');
+        else mods.add('image');
+      } else if (p.type === 'file' || p.type === 'input_file') {
+        const fd = String(p.file?.file_data || p.file_data || '').toLowerCase();
+        const fn = String(p.file?.filename || p.filename || '').toLowerCase();
+        const mt = String(p.file?.mime_type || p.mime_type || '').toLowerCase();
+        if (fd.startsWith('data:application/pdf') || mt.includes('pdf') || fn.endsWith('.pdf')) mods.add('pdf');
+        else if (fd.startsWith('data:video/') || mt.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi)$/.test(fn)) mods.add('video');
+        else if (fd.startsWith('data:audio/') || mt.startsWith('audio/') || /\.(wav|mp3|ogg|m4a|flac)$/.test(fn)) mods.add('audio');
+        else if (fd.startsWith('data:image/') || mt.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/.test(fn)) mods.add('image');
+        else mods.add('pdf');
+      } else if (p.type === 'input_audio') {
+        mods.add('audio');
+      } else if (p.type === 'video_url' || p.type === 'video') {
+        mods.add('video');
+      }
     }
   }
-  return false;
+  return mods;
+}
+function hasImageParts(req) {
+  return detectRequestModalities(req).has('image');
+}
+// Google's OpenAI-compatible endpoint rejects `type: "file"` with 400,
+// but natively reads PDF and video when passed as `image_url` data URIs.
+// Returns a shallow-copied body so fallback hops on other providers still get original `file` parts.
+function translateFilesForGoogle(body) {
+  if (!body || !Array.isArray(body.messages)) return body;
+  let changed = false;
+  const msgs = body.messages.map(m => {
+    if (!m || !Array.isArray(m.content)) return m;
+    let mChanged = false;
+    const content = m.content.map(p => {
+      if (!p || typeof p !== 'object' || (p.type !== 'file' && p.type !== 'input_file')) return p;
+      const fd = String(p.file?.file_data || p.file_data || '');
+      if (/^data:(application\/pdf|video\/|image\/)/i.test(fd)) {
+        mChanged = true;
+        changed = true;
+        return { type: 'image_url', image_url: { url: fd } };
+      }
+      return p;
+    });
+    return mChanged ? { ...m, content } : m;
+  });
+  return changed ? { ...body, messages: msgs } : body;
 }
 function hopMaxConcurrent(hop) {
   if (hop && Number(hop.maxConcurrent) > 0) return Math.round(Number(hop.maxConcurrent));
@@ -2980,6 +3027,9 @@ function computePoolDecision(hops, opts = {}) {
   const estTokens = Number(opts.estTokens) || 0;
   const hasTools = Boolean(opts.hasTools);
   const hasImage = Boolean(opts.hasImage);
+  const reqModalities = opts.modalities
+    ? (opts.modalities instanceof Set ? opts.modalities : new Set(opts.modalities))
+    : (opts.nimRequest ? detectRequestModalities(opts.nimRequest) : (hasImage ? new Set(['image']) : new Set()));
   const nimRequest = opts.nimRequest || null;
   const clientMax = opts.clientMax ?? null;
   const fallbackMin = Number.isFinite(rbCfg.fallbackWindowMinutes) ? rbCfg.fallbackWindowMinutes : 60;
@@ -2990,8 +3040,10 @@ function computePoolDecision(hops, opts = {}) {
   const rows = hops.map((hop, idx) => {
     const k = poolKeyOf(hop);
     const inf = modelInfoFor(hop);
-    const hopSupportsImg = Array.isArray(inf.input) ? inf.input.includes('image') : false;
+    const inputMods = Array.isArray(inf.input) ? inf.input : [];
+    const hopSupportsImg = inputMods.includes('image');
     const hopSupportsTools = hop.tools !== false && inf.tools !== false;
+    const missingModality = [...reqModalities].find(mod => mod !== 'text' && !inputMods.includes(mod)) || null;
     const excluded = isHopExcludedFromPool(hop, cfg.excluded);
     const benched = hopBench.has(hopBenchKey(hop));
     const inFlight = hopInFlight.get(k) || 0;
@@ -3021,7 +3073,7 @@ function computePoolDecision(hops, opts = {}) {
     else if (hop.poolType === 'paid' || hop.poolType === 'practically-paid') { eligible = false; admitted = false; skipReason = 'protected-pool'; }
     else if (benched) { eligible = false; admitted = false; skipReason = 'benched'; }
     else if (hasTools && !hopSupportsTools) { eligible = false; admitted = false; skipReason = 'no-tools'; }
-    else if (hasImage && !hopSupportsImg) { eligible = false; admitted = false; skipReason = 'no-image'; }
+    else if (missingModality) { eligible = false; admitted = false; skipReason = `no-${missingModality}`; }
     else if (estTokens > 0 && ((ctxCap && estTokens > ctxCap.cap) || (hop.tpmLimit && estTokens > hop.tpmLimit))) { eligible = false; admitted = false; skipReason = 'context-cap'; }
     else if (q && q.remaining <= 0) { eligible = false; admitted = false; skipReason = 'quota-empty'; }
     else if (q && mRate > 0 && spare <= 0) { eligible = false; admitted = false; skipReason = 'reserved-for-manual'; }
@@ -3033,11 +3085,9 @@ function computePoolDecision(hops, opts = {}) {
 
     let burnUrgency = 0;
     let expiring = false;
-    if (q && spare > 0 && q.cap > 0 && awakeMin != null) {
-      const remFrac = spare / q.cap;
-      const drainMin = (q.rpm && q.rpm > 0) ? (spare / q.rpm) * drainMult : null;
-      const windowMin = Math.max(fallbackMin, remFrac >= fullThresh ? earlyMin : 0, drainMin ?? 0);
-      if (awakeMin <= windowMin) {
+    if (q && spare > 0 && q.cap > 0 && awakeMin != null && isResetBumpEligible(hop, { ...q, remaining: spare })) {
+      const w = resetBumpWindowFor({ ...q, remaining: spare }, rbCfg);
+      if (awakeMin <= w.windowMin) {
         expiring = true;
         burnUrgency = +(spare / Math.max(1, awakeMin)).toFixed(2);
       }
@@ -4203,10 +4253,12 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
   try {
     providers = resolveModelChain(modelId, reqMapping);   // opts.mapping: the public models plus this user's own bundle
     if (isPoolEntry && providers.length > 1) {
+      const reqMods = detectRequestModalities(nimRequest);
       const dec = computePoolDecision(providers, {
         estTokens: estResetTokens,
         hasTools: isAgentCall,
-        hasImage: hasImageParts(nimRequest),
+        hasImage: reqMods.has('image'),
+        modalities: reqMods,
         clientMax: clientRequestedTokens,
         nimRequest,
       });
@@ -4297,7 +4349,10 @@ async function makeAPICall(modelId, nimRequest, stream, opts = {}) {
     }
 
     const extraBody = getReasoningBody(providerConfig);
-    const body = { ...hopReq, model: providerConfig.model, ...(extraBody || {}) };
+    let body = { ...hopReq, model: providerConfig.model, ...(extraBody || {}) };
+    if (providerConfig.provider === 'google') {
+      body = translateFilesForGoogle(body);
+    }
     if (stream && !body.stream_options && (providerConfig.provider === 'google' || providerConfig.provider === 'groq' || providerConfig.provider === 'nvidia')) {
       body.stream_options = { include_usage: true };
     }
@@ -4752,11 +4807,24 @@ app.get('/budget', requireAdmin, (req, res) => {
 //                when no explicit value is saved
 // context / maxOutput / modalities stay null when nobody has said what they are. The same function feeds /v1/models and /opencode.json,
 // so a model added tomorrow shows up in both with no extra step.
+function standaloneEntryForHop(provider, model) {
+  if (!provider || !model) return null;
+  const canon = provider === 'google' ? normalizeGoogleModelId(model) : String(model).trim();
+  for (const e of Object.values(MODEL_MAPPING || {})) {
+    if (!e || e.custom || e.fallback || e.strategy === 'pool') continue;
+    const ec = e.provider === 'google' ? normalizeGoogleModelId(e.model) : String(e.model || '').trim();
+    if (e.provider === provider && ec === canon) return e;
+  }
+  return null;
+}
+
 function modelInfoFor(entry) {
   const info = (entry && typeof entry.info === 'object' && entry.info) || {};
   const hops = [];
   for (let h = entry; h && hops.length < 20; h = h.fallback) hops.push(h);
   const first = hops[0] || {};
+  const solo = (first && first.provider && first.model && entry !== undefined) ? standaloneEntryForHop(first.provider, first.model) : null;
+  const soloInfo = (solo && solo !== entry && typeof solo.info === 'object' && solo.info) || {};
   const derivedCtx = (() => {
     const caps = hops.map(h => { const c = literouterContextCap(h); return c ? c.cap : null; });
     if (!caps.length || caps.some(c => c == null)) return null;   // one hop with an unknown/full context -> don't claim a small number
@@ -4776,14 +4844,16 @@ function modelInfoFor(entry) {
     if (/:free\b/.test(lrSlug)) return lrCtx ? lrCtx.cap : 15000;
     return null;
   })();
-  const rawCtx = num(info.context) || (lrTrimCap ? Math.min(lrTrimCap, num(lr?.context) || lrTrimCap) : (num(lr?.context) || derivedCtx || num(md?.context) || num(orm?.contextLength)));
+  const rawCtx = num(info.context) || num(soloInfo.context) || (lrTrimCap ? Math.min(lrTrimCap, num(lr?.context) || lrTrimCap) : (num(lr?.context) || derivedCtx || num(md?.context) || num(orm?.contextLength)));
   return {
     context: rawCtx,
-    maxOutput: num(info.maxOutput) || num(lr?.maxOutput) || num(md?.maxOutput) || num(orm?.maxOut),
-    input: list(info.input) || list(lr?.input) || list(md?.input) || list(orm?.input),
-    output: list(info.output) || list(lr?.output) || list(md?.output) || list(orm?.output),
-    tools: typeof info.tools === 'boolean' ? info.tools : (first.tools === false ? false : (typeof lr?.tools === 'boolean' ? lr.tools : (typeof md?.tools === 'boolean' ? md.tools : (typeof orm?.tools === 'boolean' ? orm.tools : true)))),
-    reasoning: typeof info.reasoning === 'boolean' ? info.reasoning : (first.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : false)))),
+    maxOutput: num(info.maxOutput) || num(soloInfo.maxOutput) || num(lr?.maxOutput) || num(md?.maxOutput) || num(orm?.maxOut),
+    // Verified standalone info.input beats third-party catalog metadata (e.g. overrides bogus models.dev video tags).
+    input: list(info.input) || list(soloInfo.input) || list(lr?.input) || list(md?.input) || list(orm?.input),
+    output: list(info.output) || list(soloInfo.output) || list(lr?.output) || list(md?.output) || list(orm?.output),
+    ocrQuality: info.ocrQuality || soloInfo.ocrQuality || null,
+    tools: typeof info.tools === 'boolean' ? info.tools : (typeof soloInfo.tools === 'boolean' ? soloInfo.tools : (first.tools === false ? false : (typeof lr?.tools === 'boolean' ? lr.tools : (typeof md?.tools === 'boolean' ? md.tools : (typeof orm?.tools === 'boolean' ? orm.tools : true))))),
+    reasoning: typeof info.reasoning === 'boolean' ? info.reasoning : (typeof soloInfo.reasoning === 'boolean' ? soloInfo.reasoning : (first.reasoningSchema ? true : (typeof lr?.reasoning === 'boolean' ? lr.reasoning : (typeof md?.reasoning === 'boolean' ? md.reasoning : (typeof orm?.reasoning === 'boolean' ? orm.reasoning : false))))),
   };
 }
 
@@ -5763,8 +5833,9 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
     const i = entry.info, okList = (v) => v === undefined || (Array.isArray(v) && v.every(x => typeof x === 'string'));
     const okNum = (v) => v === undefined || (Number.isFinite(v) && v > 0);
     const ok = i && typeof i === 'object' && !Array.isArray(i) && okNum(i.context) && okNum(i.maxOutput) && okList(i.input) && okList(i.output)
-      && (i.tools === undefined || typeof i.tools === 'boolean') && (i.reasoning === undefined || typeof i.reasoning === 'boolean');
-    if (!ok) return res.status(400).json({ error: { message: '"info" must look like { context: number, maxOutput: number, input: ["text","image"], output: ["text"], tools: bool, reasoning: bool } (every field optional).', type: 'invalid_request_error', code: 400 } });
+      && (i.tools === undefined || typeof i.tools === 'boolean') && (i.reasoning === undefined || typeof i.reasoning === 'boolean')
+      && (i.ocrQuality === undefined || ['spotless', 'partial', 'bad'].includes(i.ocrQuality));
+    if (!ok) return res.status(400).json({ error: { message: '"info" must look like { context: number, maxOutput: number, input: ["text","image"], output: ["text"], tools: bool, reasoning: bool, ocrQuality: "spotless"|"partial"|"bad" } (every field optional).', type: 'invalid_request_error', code: 400 } });
   }
   if (entry.private !== undefined) {
     const ok = Array.isArray(entry.private) && entry.private.every(n => typeof n === 'string' && n.trim());
@@ -5817,7 +5888,10 @@ app.post('/admin/api/models', requireAdmin, async (req, res) => {
   }
   const soloNote = createdStandalone.length ? ` — auto-created standalone: ${createdStandalone.map(c => c.id).join(', ')}` : '';
   log('INFO', `[admin] ${isRename ? `renamed "${previousId}" to "${id}"` : `upserted model "${id}"`}${soloNote}${sync.ok ? ' (synced to GitHub)' : ''}`);
-  res.json({ ok: true, id, entry, renamedFrom: isRename ? previousId : null, createdStandalone, githubSync: sync });
+  const shouldAutoProbe = !prevTarget && !isRename && !entry.custom && !entry.fallback && entry.strategy !== 'pool'
+    && req.body?.autoProbe !== false && !process.env.QP_NO_AUTO_PROBE;
+  const autoProbeQueued = shouldAutoProbe ? queueAutoProbe(id, { reason: 'model-add' }) : false;
+  res.json({ ok: true, id, entry, renamedFrom: isRename ? previousId : null, createdStandalone, autoProbeQueued, githubSync: sync });
 });
 
 app.delete('/admin/api/models/:id', requireAdmin, async (req, res) => {
@@ -5983,17 +6057,324 @@ app.get('/admin/api/usage', requireAdmin, async (req, res) => {
 
 app.get('/admin/api/pool', requireAdmin, (req, res) => {
   const pools = {};
+  const poolMeta = {};
   for (const [mid, entry] of Object.entries(MODEL_MAPPING || {})) {
     if (!entry || entry.strategy !== 'pool') continue;
     const hops = flattenEntry(entry);
-    const dec = computePoolDecision(hops, { estTokens: 1000, hasTools: true, hasImage: false });
+    const reqMods = Array.isArray(entry.poolModalities) && entry.poolModalities.length
+      ? entry.poolModalities
+      : (Array.isArray(entry.info?.input) ? entry.info.input.filter(x => x !== 'text') : []);
+    const dec = computePoolDecision(hops, { estTokens: 1000, hasTools: reqMods.length === 0, modalities: reqMods });
     pools[mid] = dec.rows.map(({ hop, ...r }) => r);
+    poolMeta[mid] = { notes: entry.notes || '', modalities: reqMods, hopCount: hops.length };
   }
   res.json({
     config: getPoolConfig(),
     pools,
+    poolMeta,
     expiringStandalone: computeExpiringStandalone(),
   });
+});
+
+// ============================================================
+// AUTOMATIC MULTIMODAL ONBOARDING (fixtures/ -> probe -> tags -> pools)
+// ============================================================
+const FIXTURES_DIR = path.join(__dirname, 'fixtures');
+let PROBE_FIXTURES_CACHE = null;
+function loadProbeFixtures() {
+  if (PROBE_FIXTURES_CACHE) return PROBE_FIXTURES_CACHE;
+  try {
+    const gt = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'ground_truth.json'), 'utf8'));
+    PROBE_FIXTURES_CACHE = {
+      gt,
+      imageB64: fs.readFileSync(path.join(FIXTURES_DIR, 'ocr.png')).toString('base64'),
+      pdfB64: fs.readFileSync(path.join(FIXTURES_DIR, 'doc.pdf')).toString('base64'),
+      audioB64: fs.readFileSync(path.join(FIXTURES_DIR, 'speech.wav')).toString('base64'),
+      videoB64: fs.readFileSync(path.join(FIXTURES_DIR, 'two_frames.mp4')).toString('base64'),
+    };
+  } catch (e) {
+    log('WARN', `[auto-probe] could not load fixtures from ${FIXTURES_DIR}: ${e.message}`);
+    PROBE_FIXTURES_CACHE = null;
+  }
+  return PROBE_FIXTURES_CACHE;
+}
+const PROBE_STATUS = new Map(); // modelId -> status object
+const PROBE_SILENT_IGNORE_RE = /\b(can(?:'t|not) (?:see|hear|view|read|access)|unable to (?:see|hear|view|read|access)|don't (?:have access|see)|do not (?:have access|see)|no (?:audio|video|pdf|file|image)(?: file)? attached|cannot access the attached|don't see an (?:audio|video|pdf|image))\b/i;
+const AUTO_PROBE_POOL_MAP = { image: 'ocr-pool', pdf: 'pdf-pool', audio: 'audio-pool', video: 'video-pool' };
+const AUTO_PROBE_DEFAULT_SKIP_PROVIDERS = new Set(['openrouter', 'amd']);
+
+function scoreProbeOutput(modality, text, gt) {
+  const s = String(text || '').trim();
+  if (!s) return 'empty';
+  if (PROBE_SILENT_IGNORE_RE.test(s)) return 'silent-ignore';
+  const low = s.toLowerCase();
+  if (modality === 'image') {
+    const exact1 = s.includes('INV-4829') && s.includes('$1,234.56') && s.includes('0O1Il') && s.includes('Alpha-Beta');
+    const exact2 = s.includes('QX-77/B') && s.includes('2027-01-02') && s.includes('#A9-z');
+    if (exact1 && exact2) return 'pass';
+    if (s.includes('INV-4829') && s.includes('Alpha-Beta') && s.includes('QX-77/B')) return 'partial';
+    return 'fail';
+  }
+  if (modality === 'pdf') {
+    const phraseOk = low.includes(String(gt.pdf?.phrase || 'crimson otter forty two').toLowerCase());
+    const tableOk = s.includes('Widget A') && s.includes('$12.50') && s.includes('Gadget B') && s.includes('$7.25');
+    if (phraseOk && tableOk) return 'pass';
+    if (phraseOk || tableOk) return 'partial';
+    return 'fail';
+  }
+  if (modality === 'audio') {
+    const hasPrefix = low.includes('amber') && low.includes('falcon');
+    const hasDigits = low.includes('seven three') || s.includes('73') || (low.includes('7') && low.includes('3'));
+    if (hasPrefix && hasDigits) return 'pass';
+    if (hasPrefix) return 'partial';
+    return 'fail';
+  }
+  if (modality === 'video') {
+    const f1 = /frame[- ]?1\s*[: ]*\s*42/i.test(s);
+    const f2 = /frame[- ]?2\s*[: ]*\s*99/i.test(s);
+    if (f1 && f2) return 'pass';
+    if (f1 || f2) return 'partial';
+    return 'fail';
+  }
+  return 'fail';
+}
+function buildProbeMessages(modality, fx, provider) {
+  if (modality === 'image') {
+    return [{ role: 'user', content: [
+      { type: 'text', text: 'Transcribe every character in this image verbatim, preserving exact case, digits, letters, and symbols.' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${fx.imageB64}` } }
+    ] }];
+  }
+  if (modality === 'pdf') {
+    const url = `data:application/pdf;base64,${fx.pdfB64}`;
+    const part = provider === 'google'
+      ? { type: 'image_url', image_url: { url } }
+      : { type: 'file', file: { filename: 'doc.pdf', file_data: url } };
+    return [{ role: 'user', content: [
+      { type: 'text', text: 'Read this PDF and output the secret phrase and every row of the table verbatim.' },
+      part
+    ] }];
+  }
+  if (modality === 'audio') {
+    return [{ role: 'user', content: [
+      { type: 'text', text: 'Transcribe this audio clip verbatim.' },
+      { type: 'input_audio', input_audio: { data: fx.audioB64, format: 'wav' } }
+    ] }];
+  }
+  if (modality === 'video') {
+    const url = `data:video/mp4;base64,${fx.videoB64}`;
+    const part = provider === 'google'
+      ? { type: 'image_url', image_url: { url } }
+      : { type: 'file', file: { filename: 'two_frames.mp4', file_data: url } };
+    return [{ role: 'user', content: [
+      { type: 'text', text: 'List the exact text shown on every frame in this video.' },
+      part
+    ] }];
+  }
+  return [];
+}
+async function readProbeStreamText(stream, timeoutMs) {
+  return await new Promise((resolve, reject) => {
+    let buf = '', content = '', reasoning = '', settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(t);
+      if (err) reject(err); else resolve({ content, reasoning });
+    };
+    const t = setTimeout(() => { try { stream.destroy(); } catch (_) {} done(new Error(`stream timeout after ${timeoutMs}ms`)); }, timeoutMs);
+    if (typeof t.unref === 'function') t.unref();
+    stream.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const j = JSON.parse(payload);
+          const d = j.choices?.[0]?.delta || {};
+          if (typeof d.content === 'string') content += d.content;
+          if (typeof d.reasoning_content === 'string') reasoning += d.reasoning_content;
+          if (typeof d.reasoning === 'string') reasoning += d.reasoning;
+        } catch (_) {}
+      }
+    });
+    stream.on('end', () => done(null));
+    stream.on('error', e => done(e));
+  });
+}
+function appendHopToPool(poolId, entry, poolPriority) {
+  const pool = safeModelEntry(MODEL_MAPPING, poolId);
+  if (!pool || pool.strategy !== 'pool') return false;
+  if (isHopExcludedFromPool(entry, getPoolConfig().excluded)) return false;
+  const hops = flattenEntry(pool);
+  const canon = entry.provider === 'google' ? normalizeGoogleModelId(entry.model) : entry.model;
+  if (hops.some(h => h.provider === entry.provider && (h.provider === 'google' ? normalizeGoogleModelId(h.model) : h.model) === canon)) return false;
+  const newHop = {
+    provider: entry.provider,
+    model: entry.model,
+    status: 'active',
+    poolType: entry.poolType || 'renewable',
+    poolPriority,
+    ...(entry.rpm ? { rpm: entry.rpm } : {}),
+    ...(entry.tpm ? { tpm: entry.tpm } : {}),
+    ...(entry.rpd ? { rpd: entry.rpd } : {}),
+    ...(entry.dailyCap ? { dailyCap: entry.dailyCap } : {}),
+    ...(entry.tpmLimit ? { tpmLimit: entry.tpmLimit } : {}),
+    ...(entry.provider === 'zai' || entry.provider === 'literouter' ? { maxConcurrent: 1 } : {}),
+  };
+  let tail = pool;
+  let d = 0;
+  while (tail.fallback && d++ < 49) tail = tail.fallback;
+  if (d >= 49) return false;
+  tail.fallback = newHop;
+  return true;
+}
+function queueAutoProbe(id, opts = {}) {
+  const entry = safeModelEntry(MODEL_MAPPING, id);
+  if (!entry || entry.custom || entry.fallback || entry.strategy === 'pool') return false;
+  if (PROBE_STATUS.get(id)?.state === 'running') return false;
+  const cls = classifyHop(entry);
+  if (entry.status && entry.status !== 'active') {
+    PROBE_STATUS.set(id, { id, state: 'skipped', skippedReason: `status:${entry.status}`, finishedAt: new Date().toISOString() });
+    return false;
+  }
+  if (inferModelKind(entry) !== 'chat') {
+    PROBE_STATUS.set(id, { id, state: 'skipped', skippedReason: `non-chat:${inferModelKind(entry)}`, finishedAt: new Date().toISOString() });
+    return false;
+  }
+  if (cls.isProtected) {
+    PROBE_STATUS.set(id, { id, state: 'skipped', skippedReason: 'protected-pool', finishedAt: new Date().toISOString() });
+    return false;
+  }
+  if (!opts.force && AUTO_PROBE_DEFAULT_SKIP_PROVIDERS.has(entry.provider)) {
+    PROBE_STATUS.set(id, { id, state: 'skipped', skippedReason: 'preserve-daily-budget', finishedAt: new Date().toISOString(), message: `Skipped auto-probe on ${entry.provider} to protect scarce daily quota — click Probe on the card to opt in.` });
+    return false;
+  }
+  if (!loadProbeFixtures()) {
+    PROBE_STATUS.set(id, { id, state: 'skipped', skippedReason: 'fixtures-missing', finishedAt: new Date().toISOString() });
+    return false;
+  }
+  runAutoProbeForModel(id, opts).catch(e => {
+    log('WARN', `[auto-probe] ${id} crashed: ${e.message}`);
+    PROBE_STATUS.set(id, { id, state: 'error', error: e.message, finishedAt: new Date().toISOString() });
+  });
+  return true;
+}
+async function runAutoProbeForModel(id, opts = {}) {
+  const entry = safeModelEntry(MODEL_MAPPING, id);
+  const fx = loadProbeFixtures();
+  if (!entry || !fx) return;
+  const mods = Array.isArray(opts.modalities) && opts.modalities.length
+    ? opts.modalities.filter(m => ['image', 'pdf', 'audio', 'video'].includes(m))
+    : ['image', 'pdf', 'audio', 'video'];
+  const status = { id, provider: entry.provider, model: entry.model, state: 'running', current: null, startedAt: new Date().toISOString(), results: {}, addedPools: [], updatedTags: null };
+  PROBE_STATUS.set(id, status);
+  log('INFO', `[auto-probe] starting for "${id}" (${entry.provider}/${entry.model}) — checking ${mods.join(', ')}`);
+
+  let ep;
+  try { ep = getProviderConfigReadOnly(entry.provider); }
+  catch (e) { status.state = 'error'; status.error = e.message; status.finishedAt = new Date().toISOString(); return status; }
+  if (!ep.key && ep.requireKey !== false) {
+    status.state = 'skipped'; status.skippedReason = 'no-key'; status.finishedAt = new Date().toISOString(); return status;
+  }
+  if (entry.provider === 'crowllm' && entry.poolType !== 'paid') {
+    const g = await verifyCrowllmStillFree(entry.model);
+    if (!g.allowed) { status.state = 'skipped'; status.skippedReason = g.reason; status.finishedAt = new Date().toISOString(); return status; }
+  }
+  if (entry.provider === 'literouter') {
+    const g = await verifyLiterouterUnchanged(entry);
+    if (!g.allowed) { status.state = 'skipped'; status.skippedReason = g.reason; status.finishedAt = new Date().toISOString(); return status; }
+  }
+
+  const useStream = entry.provider === 'nvidia' || entry.provider === 'zai';
+  const timeoutMs = entry.provider === 'nvidia' ? 360000 : 90000;
+  const existingMods = new Set(Array.isArray(entry.info?.input) ? entry.info.input.map(String) : ['text']);
+  const nextMods = new Set(['text']);
+  for (const m of existingMods) if (m !== 'text' && !mods.includes(m)) nextMods.add(m);
+  let ocrQuality = entry.info?.ocrQuality || null;
+
+  for (const mod of mods) {
+    status.current = mod;
+    const t0 = Date.now();
+    const msgs = buildProbeMessages(mod, fx, entry.provider);
+    const body = { model: entry.model, messages: msgs, max_tokens: 2048, stream: useStream };
+    try {
+      const r = await axios.post(`${ep.base}/chat/completions`, body, {
+        headers: providerAuthHeaders(ep.key, { 'Content-Type': 'application/json' }),
+        responseType: useStream ? 'stream' : 'json',
+        timeout: timeoutMs,
+      });
+      let text = '';
+      if (useStream) {
+        const out = await readProbeStreamText(r.data, timeoutMs);
+        text = out.content || '';
+      } else {
+        const msg = r.data?.choices?.[0]?.message || {};
+        text = typeof msg.content === 'string' ? msg.content : (Array.isArray(msg.content) ? msg.content.map(x => x?.text || '').join('') : '');
+      }
+      const verdict = scoreProbeOutput(mod, text, fx.gt);
+      const ms = Date.now() - t0;
+      status.results[mod] = { verdict, status: r.status, ms, sample: text.trim().slice(0, 120) };
+      if (verdict === 'pass' || (mod === 'image' && verdict === 'partial')) {
+        nextMods.add(mod);
+        if (mod === 'image') ocrQuality = verdict === 'pass' ? 'spotless' : 'partial';
+        const poolId = AUTO_PROBE_POOL_MAP[mod];
+        if (poolId && appendHopToPool(poolId, entry, verdict === 'pass' ? 5 : 2)) status.addedPools.push(poolId);
+      } else if (verdict === 'silent-ignore') {
+        // Explicit proof the model cannot handle this modality — leave it out of nextMods.
+        if (mod === 'image') ocrQuality = 'bad';
+      } else if (existingMods.has(mod) && verdict === 'empty') {
+        nextMods.add(mod); // inconclusive empty response: keep prior verified tag
+      }
+      log('INFO', `[auto-probe] ${id} ${mod}: ${verdict} (${Math.round(ms / 100) / 10}s)`);
+    } catch (err) {
+      const st = err.response?.status || null;
+      const ms = Date.now() - t0;
+      const raw = err.response?.data;
+      const msg = extractProviderMessage(typeof raw === 'string' ? raw : (raw ? JSON.stringify(raw) : '')) || err.message || '';
+      const isFormatReject = st === 400 || st === 415 || st === 422;
+      status.results[mod] = { verdict: isFormatReject ? 'reject' : 'error', status: st, ms, error: String(msg).slice(0, 200) };
+      // Only keep old tag on transient errors (502/503/429/timeout); drop on hard 400/415/422 rejection.
+      if (!isFormatReject && existingMods.has(mod)) nextMods.add(mod);
+      log('WARN', `[auto-probe] ${id} ${mod}: ${isFormatReject ? 'reject' : 'error'} ${st || ''} (${String(msg).slice(0, 100)})`);
+    }
+  }
+
+  const finalInput = ['text', ...['image', 'pdf', 'audio', 'video'].filter(m => nextMods.has(m))];
+  for (const m of nextMods) if (!finalInput.includes(m)) finalInput.push(m);
+  const live = safeModelEntry(MODEL_MAPPING, id);
+  if (live) {
+    live.info = { ...(live.info || {}), input: finalInput, output: Array.isArray(live.info?.output) && live.info.output.length ? live.info.output : ['text'] };
+    if (ocrQuality) live.info.ocrQuality = ocrQuality;
+    live.autoProbe = { at: new Date().toISOString(), results: Object.fromEntries(Object.entries(status.results).map(([k, v]) => [k, v.verdict])) };
+    status.updatedTags = finalInput;
+    try {
+      await saveModels(MODEL_MAPPING, `Q-Proxy auto-probe: ${id} (${finalInput.join(',')})`);
+    } catch (e) {
+      log('WARN', `[auto-probe] failed to save models.json for ${id}: ${e.message}`);
+    }
+  }
+  status.current = null;
+  status.state = 'done';
+  status.finishedAt = new Date().toISOString();
+  log('INFO', `[auto-probe] done for "${id}": input=[${finalInput.join(', ')}]${status.addedPools.length ? ` · joined pools: ${status.addedPools.join(', ')}` : ''}`);
+  return status;
+}
+
+app.get('/admin/api/probes', requireAdmin, (req, res) => {
+  const probes = {};
+  for (const [k, v] of PROBE_STATUS.entries()) probes[k] = v;
+  res.json({ probes, fixturesReady: Boolean(loadProbeFixtures()) });
+});
+app.post('/admin/api/models/:id/probe', requireAdmin, (req, res) => {
+  const id = String(req.params.id || '').trim();
+  if (!safeModelEntry(MODEL_MAPPING, id)) return res.status(404).json({ error: { message: `No model "${id}".`, type: 'not_found_error', code: 404 } });
+  const mods = Array.isArray(req.body?.modalities) ? req.body.modalities : undefined;
+  const queued = queueAutoProbe(id, { force: true, modalities: mods, reason: 'manual-reprobe' });
+  res.json({ ok: true, id, queued, status: PROBE_STATUS.get(id) || null });
 });
 
 app.post('/admin/api/pool/exclude', requireAdmin, async (req, res) => {
@@ -7839,7 +8220,9 @@ app.post('/admin/api/sync/:provider/add', requireAdmin, async (req, res) => {
     return res.status(500).json({ error: { message: `Added in memory but failed to write models.json: ${e.message}`, type: 'server_error', code: 500 } });
   }
   log('INFO', `[admin] sync-add "${safeId}" (${provider} / ${cleanModel})${limitsApplied ? ' — pre-filled limits from snapshot' : ''}${usedDetection ? ' — applied detected example config' : usedPreset ? ' — applied saved preset' : ''}${sync.ok ? ' (synced to GitHub)' : ''}`);
-  res.json({ ok: true, id: safeId, entry: MODEL_MAPPING[safeId], usedPreset, usedDetection, limitsApplied, githubSync: sync });
+  const shouldAutoProbe = req.body?.autoProbe !== false && !process.env.QP_NO_AUTO_PROBE;
+  const autoProbeQueued = shouldAutoProbe ? queueAutoProbe(safeId, { reason: 'sync-add' }) : false;
+  res.json({ ok: true, id: safeId, entry: MODEL_MAPPING[safeId], usedPreset, usedDetection, limitsApplied, autoProbeQueued, githubSync: sync });
 });
 
 app.post('/admin/api/sync/:provider/remove', requireAdmin, async (req, res) => {

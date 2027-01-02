@@ -57,6 +57,7 @@ async function main() {
   }
   if (fs.existsSync(path.join(ROOT, 'defaults.json'))) fs.copyFileSync(path.join(ROOT, 'defaults.json'), path.join(WORK, 'defaults.json'));
   fs.cpSync(path.join(ROOT, 'public'), path.join(WORK, 'public'), { recursive: true });
+  if (fs.existsSync(path.join(ROOT, 'fixtures'))) fs.cpSync(path.join(ROOT, 'fixtures'), path.join(WORK, 'fixtures'), { recursive: true });
   const modelsPath = path.join(WORK, 'models.json');
   // Tests use stand-in models that must not depend on what the live models.json holds today (the provider retired
   // gemma-4-31b on NVIDIA and the Admin panel edits the file). Give the isolated temp copy its own fixed ones.
@@ -65,6 +66,8 @@ async function main() {
     mm['gemma-4-31b-nv'] = { model: 'google/gemma-4-31b-it', provider: 'nvidia', status: 'active', limitType: 'rate-limited', timeoutMs: 30000, reasoningSchema: 'thinking-and-effort', reasoning: { thinking_toggle: true }, reasoningFieldEnabled: { thinking_toggle: true }, reasoningFieldKeys: { thinking_toggle: 'enable_thinking' }, reasoningFieldTransport: { thinking_toggle: 'chat_template_kwargs' } };
     mm['gemma-4-31b'] = { ...(mm['gemma-4-31b'] || {}), fallback: { model: 'google/gemma-4-31b-it', provider: 'nvidia', status: 'active', limitType: 'rate-limited', timeoutMs: 30000, fallback: { model: 'google/gemma-4-31b-it:free', provider: 'openrouter', status: 'active', limitType: 'rate-limited' } } };
     delete mm['gemini-2.5-flash-lite-g'];   // the google tests need it NOT configured
+    // Remove curated media pools from the isolated copy so legacy groq/google sync tests aren't polluted by pool hops.
+    for (const pid of ['ocr-pool', 'pdf-pool', 'audio-pool', 'video-pool']) delete mm[pid];
     // The sync tests offer "new" models, so the working copy must not already have them (the live file grows as models are added).
     for (const [id, e] of Object.entries(mm)) {
       if (e.provider === 'groq' && e.model !== 'openai/gpt-oss-120b') delete mm[id];
@@ -88,7 +91,7 @@ async function main() {
   const nmPath = path.join(ROOT, 'node_modules');
   const child = spawn(process.execPath, ['-r', mockHook, 'server.js'], {
     cwd: WORK,
-    env: { ...process.env, NODE_PATH: nmPath, MY_KEY: 'testkey', ADMIN_KEY: 'adminkey', NIM_API_KEY: 'nv', GOOGLE_KEY_1: 'g1', CROWLLM_API_KEY: 'cw1', LITEROUTER_KEY_1: 'lr1', LITEROUTER_KEY_2: 'lr2', OPENROUTER_KEY_1: 'or1', OPENROUTER_KEY_2: 'or2', ZAI_API_KEY: 'z1', GROQ_API_KEY: 'gq1', AMD_API_KEY: 'amd1', QP_NO_CATALOG_WATCH: '1', QP_RPM_WINDOW_MS: '1000', QP_WAIT_NOTICE_MS: '600', QP_STREAM_IDLE_MS: '1500', PORT: String(PORT), MOCK_FILE: SCEN },
+    env: { ...process.env, NODE_PATH: nmPath, MY_KEY: 'testkey', ADMIN_KEY: 'adminkey', NIM_API_KEY: 'nv', GOOGLE_KEY_1: 'g1', CROWLLM_API_KEY: 'cw1', LITEROUTER_KEY_1: 'lr1', LITEROUTER_KEY_2: 'lr2', OPENROUTER_KEY_1: 'or1', OPENROUTER_KEY_2: 'or2', ZAI_API_KEY: 'z1', GROQ_API_KEY: 'gq1', AMD_API_KEY: 'amd1', QP_NO_CATALOG_WATCH: '1', QP_NO_AUTO_PROBE: '1', QP_RPM_WINDOW_MS: '1000', QP_WAIT_NOTICE_MS: '600', QP_STREAM_IDLE_MS: '1500', PORT: String(PORT), MOCK_FILE: SCEN },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   child.stdout.on('data', d => { serverLog += d; });
@@ -1710,7 +1713,84 @@ async function main() {
       check('reset-bump: /admin/api/usage includes OpenRouter "use without fear" goAt timestamp',
         Boolean(orGo && orGo.enabled && orGo.goAt && Number.isFinite(Date.parse(orGo.goAt)) && orGo.windowMin >= 60 && orGo.cap > 0),
         JSON.stringify(orGo));
+
+      // Gemma must also NOT get expiring=true inside computePoolDecision()
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({
+          id: 'zz-gemma-pool',
+          entry: { custom: true, strategy: 'pool', provider: 'google', model: 'gemma-4-test-it', status: 'active', poolType: 'renewable', rpm: 30, tpm: 16000, rpd: 14400 }
+        })
+      })).text();
+      const prGP = await (await fetch(BASE + '/admin/api/pool', { headers: admin2 })).json();
+      const gRow = (prGP.pools?.['zz-gemma-pool'] || [])[0];
+      check('pools: Gemma 14,400 RPD does NOT get fake expiring/urgency boost inside computePoolDecision',
+        Boolean(gRow && gRow.expiring === false && gRow.burnUrgency === 0),
+        JSON.stringify(gRow));
+      await (await fetch(BASE + '/admin/api/models/zz-gemma-pool', { method: 'DELETE', headers: admin2 })).text();
       await (await fetch(BASE + '/admin/api/models/zz-gemma-paceable', { method: 'DELETE', headers: admin2 })).text();
+    }
+
+    // ── Auto-probe onboarding, Google PDF file->image_url translation & media pools ──
+    {
+      const prb = await (await fetch(BASE + '/admin/api/probes', { headers: admin2 })).json();
+      check('auto-probe: fixtures are loaded and ready', prb.fixturesReady === true, JSON.stringify(prb));
+
+      // Repo models.json carries the 4 curated media pools
+      const repoModels = JSON.parse(fs.readFileSync(path.join(ROOT, 'models.json'), 'utf8'));
+      check('pools: repo models.json has ocr-pool / pdf-pool / audio-pool / video-pool with strategy "pool"',
+        ['ocr-pool', 'pdf-pool', 'audio-pool', 'video-pool'].every(k => repoModels[k]?.strategy === 'pool' && Array.isArray(repoModels[k]?.poolModalities)),
+        JSON.stringify(['ocr-pool', 'pdf-pool', 'audio-pool', 'video-pool'].map(k => ({ k, s: repoModels[k]?.strategy }))));
+
+      // Create an isolated ocr-pool for live endpoint tests (verifies standalone info.input inheritance + auto-join)
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({ id: 'ocr-pool', autoProbe: false, entry: { custom: true, strategy: 'pool', poolModalities: ['image'], provider: 'zai', model: 'glm-4.6v-flash', status: 'active', poolType: 'unlimited', maxConcurrent: 1, info: { input: ['text', 'image'], output: ['text'], tools: false } } })
+      })).text();
+      const pInfo = await (await fetch(BASE + '/admin/api/pool', { headers: admin2 })).json();
+      check('pools: /admin/api/pool exposes poolMeta + modalities for task pools',
+        Boolean(pInfo.poolMeta?.['ocr-pool'] && (pInfo.poolMeta['ocr-pool'].modalities || []).includes('image')),
+        JSON.stringify(pInfo.poolMeta));
+
+      // Google file -> image_url translation on PDF request
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({ id: 'zz-gpdf', autoProbe: false, entry: { provider: 'google', model: 'gemini-pdf-test', status: 'active', poolType: 'renewable', rpm: 15, tpm: 250000, rpd: 500, info: { input: ['text', 'pdf'] } } })
+      })).text();
+      setScenario({ mode: 'nonstream', status: 200, json: { id: 'p1', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }] } });
+      await (await chat({ model: 'zz-gpdf', messages: [{ role: 'user', content: [{ type: 'text', text: 'read' }, { type: 'file', file: { filename: 'doc.pdf', file_data: 'data:application/pdf;base64,JVBERi0x' } }] }] })).text();
+      const gpdfBody = JSON.parse(fs.readFileSync(SCEN + '.lastbody', 'utf8'));
+      const gPart = gpdfBody.messages?.[0]?.content?.[1];
+      check('google pdf: file part is translated to image_url data URI for Google',
+        gPart && gPart.type === 'image_url' && String(gPart.image_url?.url || '').startsWith('data:application/pdf;base64,'),
+        JSON.stringify(gPart));
+      await (await fetch(BASE + '/admin/api/models/zz-gpdf', { method: 'DELETE', headers: admin2 })).text();
+
+      // Manual probe on a standalone model updates info.input and auto-joins ocr-pool
+      await (await fetch(BASE + '/admin/api/models', {
+        method: 'POST', headers: admin2,
+        body: JSON.stringify({ id: 'zz-new-ocr', autoProbe: false, entry: { provider: 'groq', model: 'zz-new-ocr-m', status: 'active', poolType: 'renewable' } })
+      })).text();
+      setScenario({
+        mode: 'nonstream', status: 200,
+        json: { id: 'o1', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'INV-4829 | Total: $1,234.56 | 0O1Il | Alpha-Beta\nRef QX-77/B; Date 2027-01-02; Code #A9-z' }, finish_reason: 'stop' }] }
+      });
+      await (await fetch(BASE + '/admin/api/models/zz-new-ocr/probe', { method: 'POST', headers: admin2, body: JSON.stringify({ modalities: ['image'] }) })).text();
+      let doneSt = null;
+      for (let i = 0; i < 30; i++) {
+        await sleep(150);
+        const ps = await (await fetch(BASE + '/admin/api/probes', { headers: admin2 })).json();
+        if (ps.probes?.['zz-new-ocr']?.state === 'done') { doneSt = ps.probes['zz-new-ocr']; break; }
+      }
+      const mAfter = await (await fetch(BASE + '/admin/api/models', { headers: admin2 })).json();
+      const ocrEntry = mAfter.models?.['ocr-pool'];
+      let foundInOcr = false;
+      for (let h = ocrEntry; h; h = h.fallback) if (h.provider === 'groq' && h.model === 'zz-new-ocr-m') foundInOcr = true;
+      check('auto-probe: spotless OCR probe saves image tag + ocrQuality and auto-joins ocr-pool',
+        Boolean(doneSt && doneSt.results?.image?.verdict === 'pass' && mAfter.models?.['zz-new-ocr']?.info?.ocrQuality === 'spotless' && foundInOcr),
+        JSON.stringify({ doneSt, info: mAfter.models?.['zz-new-ocr']?.info, foundInOcr }));
+      await (await fetch(BASE + '/admin/api/models/zz-new-ocr', { method: 'DELETE', headers: admin2 })).text();
+      await (await fetch(BASE + '/admin/api/models/ocr-pool', { method: 'DELETE', headers: admin2 })).text();
     }
 
     // ── Custom OpenAI-compatible providers (providers.json) & fail-closed routing ──

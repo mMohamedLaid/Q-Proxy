@@ -1,0 +1,26 @@
+{
+  "image_lines": [
+    "INV-4829 | Total: $1,234.56 | 0O1Il | Alpha-Beta",
+    "Ref QX-77/B; Date 2027-01-02; Code #A9-z"
+  ],
+  "pdf": {
+    "phrase": "crimson otter forty two",
+    "rows": [
+      [
+        "Widget A",
+        "3",
+        "$12.50"
+      ],
+      [
+        "Gadget B",
+        "2",
+        "$7.25"
+      ]
+    ]
+  },
+  "audio": "amber falcon seven three",
+  "video": [
+    "FRAME-1: 42",
+    "FRAME-2: 99"
+  ]
+}
