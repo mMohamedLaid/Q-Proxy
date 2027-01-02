@@ -593,7 +593,7 @@ function inferModelKind(entry, mapping = MODEL_MAPPING) {
   if (t === 'transcription' || /whisper/.test(slug)) return 'stt';
   if (t === 'speech' || /orpheus|playai-tts|-tts\b/.test(slug)) return 'tts';
   if (t === 'embedding' || /embed|nvclip|rerank/.test(slug)) return 'embedding';
-  if (/prompt-guard|safety-guard|nemoguard|synthetic-video-detector/.test(slug) || desc.startsWith('safety model for policy screening')) return 'classifier';
+  if (/prompt-guard|safety-guard|nemoguard|synthetic-video-detector|gliner|pii/.test(slug) || desc.startsWith('safety model for policy screening')) return 'classifier';
   if (/lyria/.test(slug)) return 'music';
   if (t === 'image' || out.includes('image') || /-image\b|nano-banana/.test(slug)) return 'image';
   if (t === 'video' || out.includes('video')) return 'video';

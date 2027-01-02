@@ -811,13 +811,17 @@
     border-radius: 10px; padding: 12px 16px; flex: 1 1 200px; cursor: pointer; text-align: left; font-size: 13px;
   }
   .add-form-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .form-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .form-panel-title { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display); font-size: 15px; font-weight: 600; color: var(--text); }
   .form-mode-tabs { display: inline-flex; gap: 6px; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; margin-bottom: 14px; }
   .form-mode-tab { background: transparent; border: 1px solid transparent; color: var(--text-dim); border-radius: 6px; padding: 5px 12px; font-size: 12px; cursor: pointer; font-weight: 500; }
   .form-mode-tab.active { background: var(--surface); border-color: var(--accent); color: var(--accent); }
   .alias-soft-grey { opacity: 0.6; transition: opacity .15s var(--ease); }
   .alias-lock-chip { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); background: rgba(79,209,197,.08); border: 1px solid rgba(79,209,197,.25); border-radius: 999px; padding: 1px 7px; }
   .alias-paste-box { background: var(--bg); border: 1px dashed var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
-  #add-model-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+  #add-model-panel { background: var(--surface); border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 20px; grid-column: 1 / -1; box-shadow: 0 8px 28px rgba(0,0,0,.22); }
+  #add-model-panel.is-editing { border-color: rgba(79,209,197,.45); }
+  .reason-setup-inner { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 10px; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
   .form-grid-basic { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
   .hop-adv { margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,.018); }
@@ -1261,9 +1265,9 @@
   <section class="admin-only">
     <div id="add-form-actions">
       <button type="button" class="add-form-split-btn" id="new-model-btn">+ New model</button>
-      <button type="button" class="add-form-split-btn" id="new-bundle-btn">+ New bundle</button>
+      <button type="button" class="add-form-split-btn" id="new-bundle-btn">+ Add to bundle</button>
     </div>
-    <div id="add-model-panel" hidden></div>
+    <div id="add-model-home"><div id="add-model-panel" hidden></div></div>
   </section>
 </div>
 
@@ -1755,7 +1759,7 @@
     if (t === 'transcription' || /whisper/.test(slug)) return 'stt';
     if (t === 'speech' || /orpheus|playai-tts|-tts\b/.test(slug)) return 'tts';
     if (t === 'embedding' || /embed|nvclip|rerank/.test(slug)) return 'embedding';
-    if (/prompt-guard|safety-guard|nemoguard|synthetic-video-detector/.test(slug) || desc.startsWith('safety model for policy screening')) return 'classifier';
+    if (/prompt-guard|safety-guard|nemoguard|synthetic-video-detector|gliner|pii/.test(slug) || desc.startsWith('safety model for policy screening')) return 'classifier';
     if (/lyria/.test(slug)) return 'music';
     if (t === 'image' || out.includes('image') || /-image\b|nano-banana/.test(slug)) return 'image';
     if (t === 'video' || out.includes('video')) return 'video';
@@ -3291,9 +3295,11 @@
       }
       return chips.length ? `<div class="phead-quotas">${chips.join('')}</div>` : '';
     };
-    // Park #tool-limits safely before rewriting #providers.innerHTML so its DOM node & listeners survive re-renders.
+    // Park #tool-limits and #add-model-panel safely before rewriting #providers.innerHTML so DOM nodes & listeners survive re-renders.
     const tlNode = $('#tool-limits'), tlHome = $('#tool-limits-home');
     if (tlNode && tlHome && tlNode.parentElement !== tlHome) tlHome.appendChild(tlNode);
+    const fmNode = $('#add-model-panel'), fmHome = $('#add-model-home');
+    if (fmNode && fmHome && fmNode.parentElement !== fmHome) fmHome.appendChild(fmNode);
     $('#providers').innerHTML = visibleProviders.map(provider => {
       const rawItems = groups[provider] || [];
       const items = sortModelItems(isAllTab ? rawItems.filter(it => !it.entry.custom || leadProviderOf(it) === provider) : rawItems);
@@ -3321,6 +3327,16 @@
 
     bindModelCardEvents();
     applyCardCaps();
+    // If editing an existing model inline, re-mount the editor right where that card sits.
+    if (typeof editingInlineId === 'string' && editingInlineId && fmNode && !fmNode.hidden) {
+      const card = Array.from(document.querySelectorAll('#providers .model-card')).find(el => el.dataset.id === editingInlineId);
+      if (card && card.parentElement) {
+        if (editingCardHiddenEl && editingCardHiddenEl !== card) editingCardHiddenEl.hidden = false;
+        editingCardHiddenEl = card;
+        card.hidden = true;
+        card.parentElement.insertBefore(fmNode, card.nextSibling);
+      }
+    }
   }
 
   // Each provider shows its first row of cards; "Show more" reveals 3 rows at a time, the menu picks 1 / 3 / 6 / 9 / 12 rows or all.
@@ -4980,10 +4996,14 @@
   // reordering an existing chain (incl. bare/no-suffix ones) possible
   // instead of forcing a full retype.
   let hopState = [];
-  let editingId = null; // null = adding new; string = editing that id (id locked)
+  let editingId = null; // null = adding new; string = editing that id
+  let editingInlineId = null; // card id where #add-model-panel is mounted inline (null when mounted at #add-model-home)
+  let editingCardHiddenEl = null; // temporarily hidden .model-card replaced by the inline editor
   let editingPrivate = []; // top-level "private" list (user names) for the entry being edited
   let editingCustomFlag = false; // top-level "custom bundle" flag for the entry being edited
   let formMode = 'model'; // 'model' | 'alias' | 'bundle'
+  let bundleSubMode = 'new'; // 'new' | 'existing' (used by "+ Add to bundle")
+  let bundlePreselectModel = ''; // optional standalone model id to preselect when jumping via "Add to bundle"
   let aliasState = null; // { aliasOf, thinking, effort, effortCustom, maxTokens, maxTokensMode, temperature, stripClientReasoning, notes, overrideLocks, pasteOpen, pasteText, pasteValues, pasteNote }
 
   function emptyHop() {
@@ -5761,12 +5781,26 @@
     return currentModels[id];
   }
 
+  function restoreEditingCard() {
+    if (editingCardHiddenEl) {
+      editingCardHiddenEl.hidden = false;
+      editingCardHiddenEl = null;
+    }
+    const panel = $('#add-model-panel');
+    const home = $('#add-model-home');
+    if (panel && home && panel.parentElement !== home) home.appendChild(panel);
+    editingInlineId = null;
+  }
+
   function openForm(id, entry, opts) {
+    restoreEditingCard();
     editingId = id || null;
     editingPrivate = entry && Array.isArray(entry.private) ? entry.private.slice() : [];
     const reqMode = opts && opts.mode ? opts.mode : null;
+    bundlePreselectModel = (opts && opts.preselectHop) || '';
     if (reqMode === 'alias' || (entry && entry.aliasOf)) {
       formMode = 'alias';
+      bundleSubMode = 'new';
       editingCustomFlag = false;
       hopState = [];
       aliasState = entry && entry.aliasOf
@@ -5775,39 +5809,67 @@
       if (opts && opts.aliasOf && !editingId) aliasState.aliasOf = opts.aliasOf;
     } else if (reqMode === 'bundle' || (entry && (entry.custom || entry.fallback))) {
       formMode = 'bundle';
+      bundleSubMode = (opts && opts.bundleSubMode) || (editingId ? 'existing' : 'new');
       editingCustomFlag = true;
       aliasState = null;
       hopState = entry ? flattenEntry(entry) : [];
       const multiHop = hopState.length > 1;
-      hopState.forEach((h, idx) => { h._open = !multiHop || (opts && opts.testHop === idx); h._advOpen = false; });
+      hopState.forEach((h, idx) => {
+        h._open = !multiHop || (opts && opts.testHop === idx);
+        h._advOpen = false;
+        h._reasonOpen = Boolean(opts && opts.testHop === idx);
+        h._setupOpen = Boolean(opts && opts.testHop === idx);
+      });
     } else {
       formMode = 'model';
+      bundleSubMode = 'new';
       editingCustomFlag = false;
       aliasState = null;
       hopState = entry ? flattenEntry(entry) : [emptyHop()];
-      hopState.forEach((h) => { h._open = true; h._advOpen = false; });
+      hopState.forEach((h) => {
+        h._open = true;
+        h._advOpen = false;
+        h._reasonOpen = Boolean(opts && opts.testHop === 0);
+        h._setupOpen = Boolean(opts && opts.testHop === 0);
+      });
     }
+    const panel = $('#add-model-panel');
+    const inlineCard = (editingId && !(opts && opts.atBottom))
+      ? Array.from(document.querySelectorAll('#providers .model-card')).find(el => el.dataset.id === editingId)
+      : null;
+    if (inlineCard && inlineCard.parentElement) {
+      editingInlineId = editingId;
+      editingCardHiddenEl = inlineCard;
+      inlineCard.hidden = true;
+      inlineCard.parentElement.insertBefore(panel, inlineCard.nextSibling);
+    }
+    panel.classList.toggle('is-editing', Boolean(editingId));
     const actionsEl = $('#add-form-actions');
-    if (actionsEl) actionsEl.hidden = true;
-    $('#add-model-panel').hidden = false;
+    if (actionsEl) actionsEl.hidden = !inlineCard;
+    panel.hidden = false;
     const th = opts && Number.isInteger(opts.testHop) ? opts.testHop : -1;
     if (th >= 0 && hopState[th]) {
       refreshReasoningMasters();
-      if (!hopState[th]._masterId) { hopState[th]._testOpen = true; hopState[th]._detectOpen = true; }
+      if (!hopState[th]._masterId) { hopState[th]._reasonOpen = true; hopState[th]._setupOpen = true; hopState[th]._detectOpen = true; }
     }
     renderForm();
     const blocks = $$('#hop-list .hop-block');
     if (th >= 0 && blocks[th]) {
       blocks[th].classList.add('flash');
       setTimeout(() => blocks[th].classList.remove('flash'), 1800);
-      blocks[th].scrollIntoView && blocks[th].scrollIntoView({ behavior: 'smooth', block: 'start' });
+      blocks[th].scrollIntoView && blocks[th].scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else {
-      $('#add-model-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
 
   function closeForm() {
-    $('#add-model-panel').hidden = true;
+    const panel = $('#add-model-panel');
+    panel.hidden = true;
+    panel.classList.remove('is-editing');
+    restoreEditingCard();
+    editingId = null;
+    bundlePreselectModel = '';
     const actionsEl = $('#add-form-actions');
     if (actionsEl) actionsEl.hidden = false;
   }
@@ -5857,7 +5919,12 @@
         <button type="button" class="form-mode-tab" data-form-mode="model">Actual model</button>
         <button type="button" class="form-mode-tab active" data-form-mode="alias">Alias</button>
       </div>` : '';
+    const panelHead = `<div class="form-panel-head">
+      <span class="form-panel-title">${editingId ? `✏️ Editing: <span class="copyable" data-copy="${escapeHtml(editingId)}">${escapeHtml(editingId)}</span> <span class="badge active">alias</span>` : '➕ New alias'}</span>
+      <button type="button" class="hop-mini-btn" id="form-head-close" title="Close">✕</button>
+    </div>`;
     panel.innerHTML = `
+      ${panelHead}
       ${modeTabs}
       <div class="form-grid">
         <div class="field" style="grid-column: 1 / -1;">
@@ -6062,28 +6129,59 @@
     });
     $('#submit-model').addEventListener('click', onSubmitModel);
     $('#cancel-model').addEventListener('click', closeForm);
+    if ($('#form-head-close')) $('#form-head-close').addEventListener('click', closeForm);
   }
 
   function renderForm() {
     const panel = $('#add-model-panel');
     if (formMode === 'alias') { renderAliasForm(panel); return; }
     const isBundle = formMode === 'bundle';
+    const existingBundles = Object.entries(currentModels || {})
+      .filter(([, e]) => e && !e.aliasOf && e.strategy !== 'pool' && (e.custom || e.fallback))
+      .sort((a, b) => a[0].localeCompare(b[0]));
     const modeTabs = !editingId && !isBundle ? `
       <div class="form-mode-tabs">
         <button type="button" class="form-mode-tab active" data-form-mode="model">Actual model</button>
         <button type="button" class="form-mode-tab" data-form-mode="alias">Alias</button>
       </div>` : '';
+    const bundleTabs = isBundle && !editingInlineId ? `
+      <div class="form-mode-tabs">
+        <button type="button" class="form-mode-tab ${bundleSubMode !== 'existing' ? 'active' : ''}" data-bundle-sub="new">New bundle</button>
+        <button type="button" class="form-mode-tab ${bundleSubMode === 'existing' ? 'active' : ''}" data-bundle-sub="existing">Existing bundle (${existingBundles.length})</button>
+      </div>` : '';
+    const pickExistingBundleRow = (isBundle && !editingInlineId && bundleSubMode === 'existing') ? `
+      <div class="field" style="grid-column: 1 / -1;">
+        <label>Select existing bundle to add hops to</label>
+        <select id="bundle-existing-pick">
+          ${existingBundles.length
+            ? `<option value="">— pick a bundle —</option>` + existingBundles.map(([bid, e]) => `<option value="${escapeHtml(bid)}" ${editingId === bid ? 'selected' : ''}>${escapeHtml(bid)} (${flattenHops(e).length} hop${flattenHops(e).length === 1 ? '' : 's'})</option>`).join('')
+            : `<option value="">(no custom bundles yet — switch to New bundle)</option>`}
+        </select>
+      </div>` : '';
+    const kindWord = isBundle ? 'bundle' : 'model';
+    const panelHead = `<div class="form-panel-head">
+      <span class="form-panel-title">${editingId ? `✏️ Editing: <span class="copyable" data-copy="${escapeHtml(editingId)}">${escapeHtml(editingId)}</span> <span class="badge active">${kindWord}</span>` : (isBundle ? '🗂 Add to bundle' : '➕ New model')}</span>
+      <button type="button" class="hop-mini-btn" id="form-head-close" title="Close">✕</button>
+    </div>`;
     const bundleHint = isBundle
       ? `<div style="font-size:11.5px;color:var(--text-dim);margin-bottom:10px;">🗂 <strong>Bundle</strong> — combines existing standalone models in fallback order. Always appears in <strong>Custom bundles</strong>.</div>`
       : '';
-    const createAliasBtn = (editingId && !USER_MODE)
-      ? `<button type="button" class="btn-secondary" id="create-alias-from-btn" style="margin-left:auto;">↗ Create alias from this</button>`
+    const showCreateFooter = editingId && !USER_MODE;
+    const createAliasBtn = showCreateFooter
+      ? `<span style="margin-left:auto;display:inline-flex;gap:8px;flex-wrap:wrap;">
+          ${!isBundle ? `<button type="button" class="btn-secondary" id="add-to-bundle-from-btn">🗂 Add to bundle</button>` : ''}
+          <button type="button" class="btn-secondary" id="create-alias-from-btn">↗ Create alias from this</button>
+        </span>`
       : '';
+    const waitingForBundlePick = isBundle && !editingInlineId && bundleSubMode === 'existing' && !editingId;
     panel.innerHTML = `
+      ${panelHead}
       ${modeTabs}
+      ${bundleTabs}
       ${bundleHint}
       <div class="form-grid">
-        <div class="field" style="grid-column: 1 / -1;">
+        ${pickExistingBundleRow}
+        ${waitingForBundlePick ? '' : `<div class="field" style="grid-column: 1 / -1;">
           <label>${isBundle ? 'Bundle ID (the string clients call, e.g. "glm-5.3")' : 'Model ID (the string clients call, e.g. "glm-4.7")'}</label>
           <input type="text" id="f-id" value="${escapeHtml(editingId || '')}" placeholder="${isBundle ? 'e.g. glm-5.3' : 'e.g. glm-5.3-nv'}">
           ${editingId ? '<div style="font-size:11px;color:var(--text-faint);margin-top:4px;">Change this to rename — this is the id clients pass in the API\'s "model" field.</div>' : ''}
@@ -6092,9 +6190,9 @@
           <label>🔒 Visibility</label>
           <input type="hidden" id="f-private" value="${escapeHtml(editingPrivate.join(', '))}">
           <div id="f-private-chips" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:2px;"></div>
-        </div>
+        </div>`}
       </div>
-      <div id="hop-list"></div>
+      ${waitingForBundlePick ? '' : `<div id="hop-list"></div>
       ${isBundle ? `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
         <select id="add-hop-pick" style="max-width:360px;"></select>
         <button type="button" class="btn-secondary" id="add-hop-btn">${hopState.length ? '+ Add fallback hop' : '+ Add primary hop'}</button>
@@ -6104,14 +6202,34 @@
         <button class="btn-primary" id="submit-model">${editingId ? 'Save changes' : (isBundle ? 'Save bundle' : 'Save model')}</button>
         <button class="btn-secondary" id="cancel-model">Cancel</button>
         ${createAliasBtn}
-      </div>
+      </div>`}
       <div id="add-model-status"></div>
     `;
+    if ($('#form-head-close')) $('#form-head-close').addEventListener('click', closeForm);
     $$('[data-form-mode]', panel).forEach(b => b.addEventListener('click', () => {
       formMode = b.dataset.formMode;
       if (formMode === 'alias' && !aliasState) aliasState = emptyAliasState('');
       renderForm();
     }));
+    $$('[data-bundle-sub]', panel).forEach(b => b.addEventListener('click', () => {
+      bundleSubMode = b.dataset.bundleSub;
+      editingId = null;
+      if (bundleSubMode === 'new') editingPrivate = [];
+      hopState = [];
+      renderForm();
+    }));
+    const exPick = $('#bundle-existing-pick');
+    if (exPick) exPick.addEventListener('change', () => {
+      const bid = exPick.value;
+      if (!bid || !currentModels[bid]) { editingId = null; hopState = []; renderForm(); return; }
+      const ent = currentModels[bid];
+      editingId = bid;
+      editingPrivate = Array.isArray(ent.private) ? ent.private.slice() : [];
+      hopState = flattenEntry(ent);
+      hopState.forEach(h => { h._open = false; h._advOpen = false; h._reasonOpen = false; h._setupOpen = false; });
+      renderForm();
+    });
+    if (waitingForBundlePick) return;
     bindPrivateChips('#f-private-chips', '#f-private');
     const renderAddHopPicker = () => {
       const sel = $('#add-hop-pick');
@@ -6121,7 +6239,7 @@
         .filter(([mid, e]) => mid !== editingId && e && !e.aliasOf && !e.custom && !e.fallback && e.strategy !== 'pool' && !existingPairs.has(`${e.provider}|${e.model}`))
         .sort((a, b) => a[0].localeCompare(b[0]));
       sel.innerHTML = solos.length
-        ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}">${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('')
+        ? solos.map(([mid, e]) => `<option value="${escapeHtml(mid)}" ${bundlePreselectModel === mid ? 'selected' : ''}>${escapeHtml(mid)} — ${escapeHtml(PROVIDER_LABELS[e.provider] || e.provider)}</option>`).join('')
         : `<option value="">(no other standalone models available)</option>`;
       const btn = $('#add-hop-btn');
       if (btn) {
@@ -6161,8 +6279,11 @@
           reasoningThinkingOff: src.reasoningThinkingOff === true,
           _open: hopState.length === 0,
           _advOpen: false,
+          _reasonOpen: false,
+          _setupOpen: false,
         };
         hopState.push(h);
+        bundlePreselectModel = '';
         renderHopList();
         renderAddHopPicker();
       });
@@ -6170,13 +6291,48 @@
     const caBtn = $('#create-alias-from-btn');
     if (caBtn) caBtn.addEventListener('click', () => {
       const target = editingId;
-      openForm(null, null, { mode: 'alias', aliasOf: target });
+      openForm(null, null, { mode: 'alias', aliasOf: target, atBottom: false });
+    });
+    const abBtn = $('#add-to-bundle-from-btn');
+    if (abBtn) abBtn.addEventListener('click', () => {
+      const target = editingId;
+      openForm(null, null, { mode: 'bundle', bundleSubMode: 'existing', preselectHop: target, atBottom: true });
     });
     $('#submit-model').addEventListener('click', onSubmitModel);
     $('#cancel-model').addEventListener('click', closeForm);
   }
 
-  // Normal view: only what exists on this hop, as small controls. Facts are edited in Setup.
+  function reasoningSummaryChips(h) {
+    const schema = reasoningSchemas[h.reasoningSchema] || null;
+    const locks = h.reasoningLocks && typeof h.reasoningLocks === 'object' ? h.reasoningLocks : {};
+    const chips = [];
+    if (h.reasoningUseDefault === true) {
+      chips.push('provider default');
+    } else {
+      const isThinkKey = k => k === 'thinking_toggle' || k === 'enable_thinking';
+      const fieldEntries = Object.entries(schema ? (schema.fields || {}) : {});
+      const fieldActive = ([k, f]) => !Object.prototype.hasOwnProperty.call(f, 'enabledByDefault') || Boolean(h.reasoningFieldEnabled?.[k]);
+      const effortEntry = fieldEntries.find(([, f]) => f.type === 'select');
+      const toggleActive = fieldEntries.some(([k, f]) => f.type === 'boolean' && isThinkKey(k) && fieldActive([k, f])) && locks.thinking !== 'always';
+      if (locks.thinking === 'always') chips.push('always-on');
+      else if (toggleActive) {
+        const tEntry = fieldEntries.find(([k, f]) => f.type === 'boolean' && isThinkKey(k) && fieldActive([k, f]));
+        const val = tEntry && (h.reasoning?.[tEntry[0]] !== undefined ? h.reasoning[tEntry[0]] : tEntry[1].default);
+        chips.push(val === false ? 'think: off' : 'think: on');
+      } else if (h.reasoningOffValue && effortEntry && h.reasoningThinkingOff === true) {
+        chips.push('think: off');
+      }
+      if (locks.effort) chips.push(`effort fixed: ${locks.effort}`);
+      else if (effortEntry && fieldActive(effortEntry) && !(h.reasoningOffValue && !toggleActive && h.reasoningThinkingOff === true)) {
+        const val = h.reasoning?.[effortEntry[0]];
+        if (val !== undefined && val !== '') chips.push(`effort: ${val}`);
+      }
+    }
+    if (h._masterId) chips.push(`facts from ${h._masterId}`);
+    return chips;
+  }
+
+  // Collapsible Reasoning section right inside each hop — holds normal choices, schema/paste setup, preset save/apply, and Run test.
   function renderReasoningNormal(h, i) {
     const schema = reasoningSchemas[h.reasoningSchema] || null;
     normalizeReasoningForSchema(h);
@@ -6211,7 +6367,7 @@
         const cur = h.reasoning[key];
         const opts = list.slice();
         if (cur !== undefined && cur !== '' && !opts.map(String).includes(String(cur))) opts.push(cur);
-        control = `<select data-rf="${escapeHtml(key)}" data-idx="${i}">${opts.length ? '' : '<option value="">(no values listed — add them in Setup)</option>'}${opts.map(o => `<option value="${escapeHtml(o)}" ${String(cur) === String(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`;
+        control = `<select data-rf="${escapeHtml(key)}" data-idx="${i}">${opts.length ? '' : '<option value="">(no values listed — add them below)</option>'}${opts.map(o => `<option value="${escapeHtml(o)}" ${String(cur) === String(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`;
       } else if (field.type === 'select') {
         control = `<select data-rf="${escapeHtml(key)}" data-idx="${i}">${(field.options || []).map(o => `<option value="${escapeHtml(o)}" ${String(value) === String(o) ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('')}</select>`;
       } else if (field.type === 'number') {
@@ -6219,15 +6375,47 @@
       } else if (field.type === 'text') {
         control = `<input type="text" data-rf="${escapeHtml(key)}" data-idx="${i}" value="${escapeHtml(value ?? '')}">`;
       } else {
-        rows.push(note(`<strong>${escapeHtml(label)}:</strong> raw JSON — edit it in Setup.`));
+        rows.push(note(`<strong>${escapeHtml(label)}:</strong> raw JSON — edit it in the schema setup below.`));
         continue;
       }
       rows.push(`<div class="field"><label>${escapeHtml(isThinkKey(key) ? 'Thinking' : label)}</label><div style="margin-top:6px;">${control}</div></div>`);
     }
-    const body = hasFacts ? rows : [note('No reasoning settings are recorded for this model, so nothing is sent. Open <strong>⚙ Setup</strong> to add them (paste the provider\'s example, or mark it always-on / fixed).')];
+    const body = hasFacts ? rows : [note('No reasoning settings are recorded for this model, so nothing is sent. Paste the provider\'s example below or pick a schema to add controls.')];
     const rendered = useDefault ? body.map(r => r.replace('<div class="field', '<div class="rf-dim field').replace(/<(input|select|textarea)\b/g, '<$1 disabled')) : body;
     const useBox = hasFacts ? `<div class="field" style="grid-column:1/-1;"><label style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;cursor:pointer;"><input type="checkbox" data-rfuse="1" data-idx="${i}" ${useDefault ? 'checked' : ''}> Use provider default — send no reasoning fields (my settings are kept)</label></div>` : '';
-    return `<div class="form-grid" style="grid-column:1/-1;margin-top:2px;"><div style="grid-column:1/-1;font-size:12px;color:var(--text-dim);"><strong>Reasoning</strong>${h._masterId ? ` <span style="font-size:11px;color:var(--text-faint);">— what this model has comes from <em>${escapeHtml(h._masterId)}</em>; you can still choose the values for this hop.</span>` : ''}</div>${useBox}${rendered.join('')}</div>`;
+    const chips = reasoningSummaryChips(h);
+    const chipHtml = chips.length
+      ? chips.map(c => `<span class="hop-adv-chip">${escapeHtml(c)}</span>`).join('')
+      : '<span style="color:var(--text-faint);font-size:11px;">(none recorded)</span>';
+    const isOpen = Boolean(h._reasonOpen);
+    const canSavePreset = (h.reasoningSchema || (h.reasoningLocks && (h.reasoningLocks.thinking || h.reasoningLocks.effort))) && h.model.trim();
+    const presetRow = h.model.trim() ? `<div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;">
+      <button type="button" class="btn-secondary apply-preset-btn" style="padding:3px 9px;font-size:11.5px;" data-idx="${i}" title="Check for a saved known-good reasoning config for ${escapeHtml(h.provider)}/${escapeHtml(h.model)} and apply it">🔍 Apply saved preset</button>
+      ${canSavePreset ? `<button type="button" class="btn-secondary save-preset-btn" style="padding:3px 9px;font-size:11.5px;" data-idx="${i}" title="Remember this reasoning config for ${escapeHtml(h.provider)}/${escapeHtml(h.model)} — auto-applied next time you import this exact model">💾 Save as reasoning preset</button>` : ''}
+    </div>` : '';
+    const schemaOptions = `<option value="" ${!h.reasoningSchema ? 'selected' : ''}>Provider/model default (no override)</option>` + Object.entries(reasoningSchemas).map(([key, p]) => `<option value="${escapeHtml(key)}" ${h.reasoningSchema === key ? 'selected' : ''}>${escapeHtml(p.label || key)}</option>`).join('');
+    const masterRow = h._masterId
+      ? `<div style="grid-column:1/-1;font-size:11.5px;color:var(--text-dim);margin-top:4px;">What this model has (schema, keys, locks) is kept once on <strong>${escapeHtml(h._masterId)}</strong>. <button type="button" class="btn-secondary detect-btn" style="padding:2px 8px;font-size:11px;margin-left:6px;" data-idx="${i}">Open ${escapeHtml(h._masterId)}</button></div>`
+      : '';
+    const setupBlock = !h._masterId ? `<div class="reason-setup-inner">
+      <div class="field" style="margin-bottom:8px;"><label>Reasoning schema (paste example below or pick manually)</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select></div>
+      <div style="margin-bottom:10px;">${renderDetectPanel(h, i)}
+        ${h._detectNote ? `<div class="detect-note" style="font-size:12px;margin-top:6px;color:var(--ok, #2e9d5b);">${escapeHtml(h._detectNote)}</div>` : ''}</div>
+      ${renderReasoningControls(h, i)}
+      <div style="margin-top:10px;">
+        <button type="button" class="btn-secondary cfg-test-btn" data-idx="${i}" ${h.model.trim() ? '' : 'disabled'} title="Sends ONE tiny real request with the settings above (uses a little quota)">▶ Run test</button>
+        ${renderCfgTest(h, i)}
+      </div>
+    </div>` : '';
+    return `<details class="hop-adv" data-hop-reason="${i}"${isOpen ? ' open' : ''}>
+      <summary>${isOpen ? '▾' : '▸'} Reasoning ${chipHtml}</summary>
+      <div class="hop-adv-body">
+        <div class="form-grid" style="margin-bottom:6px;">
+          ${useBox}${rendered.join('')}${presetRow}${masterRow}
+        </div>
+        ${setupBlock}
+      </div>
+    </details>`;
   }
 
   function renderReasoningControls(h, i) {
@@ -6483,10 +6671,7 @@
           <span class="hop-controls">
             ${i > 0 ? `<button type="button" class="hop-mini-btn" data-act="up" data-idx="${i}" title="Move earlier in the chain">↑</button>` : ''}
             ${i < hopState.length - 1 ? `<button type="button" class="hop-mini-btn" data-act="down" data-idx="${i}" title="Move later in the chain">↓</button>` : ''}
-            ${h.model.trim() ? `<button type="button" class="hop-mini-btn apply-preset-btn" data-idx="${i}" title="Check for a saved known-good config for ${escapeHtml(h.provider)}/${escapeHtml(h.model)} and apply it">🔍</button>` : ''}
-            <button type="button" class="hop-mini-btn wide detect-btn" data-idx="${i}" title="${h._masterId ? `What this model has (thinking, effort, locks, keys) is kept once, on "${escapeHtml(h._masterId)}" — this opens it` : 'Admin view: paste the provider\'s example, set the schema, mark thinking always-on or effort fixed'}">${h._masterId ? '⚙ Setup → ' + escapeHtml(h._masterId) : (h._testOpen ? '⚙ Setup (open)' : '⚙ Setup')}</button>
-            ${h.model.trim() && !h._testOpen ? `<button type="button" class="hop-mini-btn wide cfg-test-btn" data-idx="${i}" title="Send ONE tiny real request to ${escapeHtml(h.provider)} with this hop's reasoning fields exactly as they are on screen (saved or not) and see whether the provider accepts them. Uses one request of its quota.">🧪 Test</button>` : ''}
-            ${(h.reasoningSchema || (h.reasoningLocks && (h.reasoningLocks.thinking || h.reasoningLocks.effort))) && h.model.trim() ? `<button type="button" class="hop-mini-btn save-preset-btn" data-idx="${i}" title="Remember this reasoning config for ${escapeHtml(h.provider)}/${escapeHtml(h.model)} — auto-applied next time you import this exact model">💾</button>` : ''}
+            ${h.model.trim() ? `<button type="button" class="hop-mini-btn wide cfg-test-btn" data-idx="${i}" title="Send ONE tiny real request to ${escapeHtml(h.provider)} with this hop's reasoning fields exactly as they are on screen (saved or not) and see whether the provider accepts them. Uses one request of its quota.">🧪 Test</button>` : ''}
             ${hopState.length > 1 ? `<button type="button" class="hop-mini-btn remove" data-act="remove" data-idx="${i}" title="Remove this hop">✕</button>` : ''}
           </span>
         </div>
@@ -6501,8 +6686,8 @@
             <div class="field"><label>RPD / day (Google)</label><input type="number" data-f="rpd" data-idx="${i}" value="${h.rpd}" placeholder="blank = untracked"></div>` : ''}
             ${h.provider === 'literouter' ? `<div class="field"><label>Daily cap (Literouter)</label><input type="number" data-f="dailyCap" data-idx="${i}" value="${h.dailyCap}" placeholder="blank = unlimited"></div>` : ''}
           </div>
-          ${h._testOpen ? `<div class="field" style="margin-bottom:8px;"><label>Reasoning schema</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select></div>` : ''}
-          ${h._testOpen ? renderTestArea(h, i) : `${renderReasoningNormal(h, i)}${renderCfgTest(h, i)}`}
+          ${renderReasoningNormal(h, i)}
+          ${!h._reasonOpen && h._cfgTest ? renderCfgTest(h, i) : ''}
           ${h.status === 'deprecated' ? `<div class="form-grid-basic" style="margin-top:8px;"><div class="field"><label class="check-label" title="Only checked models are hidden from the list unless you explicitly search or filter for deprecated."><input type="checkbox" data-f="deprecatedVerified" data-idx="${i}" ${h.deprecatedVerified ? 'checked' : ''}> Verified deprecated (hide by default)</label></div>
           <div class="field" style="grid-column:span 2;"><label>Reason for deprecation (opt.)</label><input type="text" data-f="deprecatedReason" data-idx="${i}" list="dep-reason-presets-${i}" value="${escapeHtml(h.deprecatedReason || '')}" placeholder="e.g. Turned paid, Removed (HTTP 404), Replaced by…"><datalist id="dep-reason-presets-${i}"><option value="Removed by provider (HTTP 404 / gone)"><option value="Turned paid"><option value="No longer available to new users"><option value="Replaced by newer model"><option value="Terms / access gate"><option value="Permanently broken"></datalist></div></div>` : ''}
           <div class="field" style="margin-top:6px;"><label>Notes (opt.)</label><input type="text" data-f="notes" data-idx="${i}" value="${escapeHtml(h.notes)}" placeholder="Optional note about this hop"></div>
@@ -6620,6 +6805,16 @@
         const sum = det.querySelector('summary');
         if (sum && sum.firstChild && sum.firstChild.nodeType === 3) {
           sum.firstChild.nodeValue = `${det.open ? '▾' : '▸'} Advanced settings `;
+        }
+      });
+    });
+    $$('#hop-list [data-hop-reason]').forEach(det => {
+      det.addEventListener('toggle', () => {
+        const idx = +det.dataset.hopReason;
+        if (hopState[idx]) hopState[idx]._reasonOpen = det.open;
+        const sum = det.querySelector('summary');
+        if (sum && sum.firstChild && sum.firstChild.nodeType === 3) {
+          sum.firstChild.nodeValue = `${det.open ? '▾' : '▸'} Reasoning `;
         }
       });
     });
@@ -6790,14 +6985,11 @@
       const idx = +e.currentTarget.dataset.idx;
       const h = hopState[idx];
       if (h._masterId) {
-        // What a model has (thinking? effort? locks? keys?) is kept once, on the standalone provider+model.
         const mid = h._masterId;
         if (confirm(`What this model has is kept once, on "${mid}" — not on this hop.\n\nOpen "${mid}" to change it? (Unsaved changes in this editor are lost.)`)) openForm(mid, currentModels[mid], { testHop: 0 });
         return;
       }
-      h._testOpen = !h._testOpen;
-      h._detectOpen = h._testOpen;
-      if (!h._testOpen) h._detectResult = null;
+      h._reasonOpen = !h._reasonOpen;
       renderHopList();
     }));
     $$('#hop-list .cfg-test-btn').forEach(btn => btn.addEventListener('click', async e => {
@@ -7026,7 +7218,7 @@
   }
 
   $('#new-model-btn').addEventListener('click', () => openForm(null, null, { mode: 'model' }));
-  $('#new-bundle-btn').addEventListener('click', () => openForm(null, null, { mode: 'bundle' }));
+  $('#new-bundle-btn').addEventListener('click', () => openForm(null, null, { mode: 'bundle', bundleSubMode: 'new' }));
   $('#defaults-save').addEventListener('click', () => saveDefaultsNow(collectDefaults(), 'Defaults saved'));
   $('#defaults-reset').addEventListener('click', () => { if (confirm('Clear every value you set in Defaults and go back to the built-in ones?')) saveDefaultsNow({ providers: {}, global: {} }, 'Back to the built-in defaults'); });
 
