@@ -5570,12 +5570,12 @@
         ? `<label style="font-size:11px;margin-top:8px;display:block;">Full list of accepted effort values, if the docs spell them out (comma or newline separated) — optional</label>
       <textarea rows="2" data-detect-values="1" data-idx="${i}" style="font-family:var(--font-mono);font-size:11.5px;width:100%;margin-top:4px;resize:vertical;" placeholder="low, medium, high, xhigh">${escapeHtml(h._detectValues || '')}</textarea>`
         : `<div style="margin-top:8px;"><button type="button" class="btn-secondary" style="padding:3px 10px;font-size:11px;" data-act="detect-values-open" data-idx="${i}" title="Only needed when the docs mention an effort setting in words but their example code does not show it">+ The docs list effort values</button></div>`}
-      <div style="margin-top:8px;display:flex;gap:8px;">
-        <button type="button" class="btn-secondary" data-act="detect-scan" data-idx="${i}">Scan</button>
-        <button type="button" class="btn-secondary" data-act="detect-readpage" data-idx="${i}" title="Paste the model page's text (API Reference / playground panel / model card) — or a build.nvidia.com link — in the box above, then press this. It reads the effort values, default and max_tokens limits and fills the list for you to check.">📖 Read page text</button>
-        <button type="button" class="btn-secondary" data-act="detect-cancel" data-idx="${i}">Close</button>
+      <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn-secondary" data-act="detect-scan" data-idx="${i}" title="Parse a code snippet (Python, JS, curl, or JSON request body)">Scan code</button>
+        <button type="button" class="btn-secondary" data-act="detect-readpage" data-idx="${i}" title="Parse prose from a model card / API Reference / playground panel — or a build.nvidia.com link — to fill effort values, default, and limits">📖 Read model card / URL</button>
+        <button type="button" class="btn-secondary" data-act="detect-cancel" data-idx="${i}">Clear</button>
       </div>
-      ${!h._testOpen && h._detectNote ? `<div class="detect-note" style="font-size:12px;margin-top:8px;">${escapeHtml(h._detectNote)}</div>` : ''}
+      ${h._detectNote ? `<div class="detect-note" style="font-size:12px;margin-top:8px;color:var(--ok, #2e9d5b);">${escapeHtml(h._detectNote)}</div>` : ''}
       ${renderDetectResult(h, i)}
     </div>`;
   }
@@ -6399,8 +6399,7 @@
       : '';
     const setupBlock = !h._masterId ? `<div class="reason-setup-inner">
       <div class="field" style="margin-bottom:8px;"><label>Reasoning schema (paste example below or pick manually)</label><select data-f="reasoningSchema" data-idx="${i}">${schemaOptions}</select></div>
-      <div style="margin-bottom:10px;">${renderDetectPanel(h, i)}
-        ${h._detectNote ? `<div class="detect-note" style="font-size:12px;margin-top:6px;color:var(--ok, #2e9d5b);">${escapeHtml(h._detectNote)}</div>` : ''}</div>
+      <div style="margin-bottom:10px;">${renderDetectPanel(h, i)}</div>
       ${renderReasoningControls(h, i)}
       <div style="margin-top:10px;">
         <button type="button" class="btn-secondary cfg-test-btn" data-idx="${i}" ${h.model.trim() ? '' : 'disabled'} title="Sends ONE tiny real request with the settings above (uses a little quota)">▶ Run test</button>
@@ -6562,8 +6561,7 @@
         <strong>⚙ Setup &amp; detect — ${escapeHtml(h.model || 'this hop')} on ${escapeHtml(PROVIDER_LABELS[h.provider] || h.provider)}</strong>
         <button type="button" class="hop-mini-btn" data-act="test-close" data-idx="${i}" title="Close the test area">✕</button>
       </div>
-      <div style="margin-bottom:12px;">${step('1 + 2', 'Get the provider\'s example and paste it')}${renderDetectPanel(h, i)}
-        ${h._detectNote ? `<div class="detect-note" style="font-size:12px;margin-top:6px;color:var(--ok, #2e9d5b);">${escapeHtml(h._detectNote)}</div>` : ''}</div>
+      <div style="margin-bottom:12px;">${step('1 + 2', 'Get the provider\'s example and paste it')}${renderDetectPanel(h, i)}</div>
       <div style="margin-bottom:12px;">${step(3, 'Reasoning settings (filled in when known, and after you paste)')}${renderReasoningControls(h, i)}</div>
       <div>${step(4, 'Run the test')}
         <button type="button" class="btn-secondary cfg-test-btn" data-idx="${i}" ${h.model.trim() ? '' : 'disabled'} title="Sends ONE tiny real request with the settings above (uses a little quota)">▶ Run test</button>
@@ -7016,7 +7014,11 @@
       const idx = +e.currentTarget.dataset.idx;
       const h = hopState[idx];
       h._detectNote = '';
-      h._detectResult = detectReasoningFromExample(h._detectInput, h._detectValues);
+      const r = detectReasoningFromExample(h._detectInput, h._detectValues);
+      if (r && r.error && /\b(reasoning|model|parameters|accepts|defaults?)\b/i.test(String(h._detectInput || '')) && !/[{(=]/.test(String(h._detectInput || '').slice(0, 120))) {
+        r.error = 'That looks like model-card prose, not a code snippet — click "📖 Read model card / URL" instead.';
+      }
+      h._detectResult = r;
       renderHopList();
     }));
     $$('#hop-list [data-act="detect-readpage"]').forEach(btn => btn.addEventListener('click', async e => {
@@ -7040,11 +7042,12 @@
           } else bits.push('No effort values found');
           if (r.maxTokens) bits.push(`max_tokens ${[r.maxTokens.default ? 'default ' + r.maxTokens.default : '', r.maxTokens.max ? 'max ' + r.maxTokens.max : ''].filter(Boolean).join(', ')}`);
           if (r.temperature) bits.push(`temperature ${r.temperature.min != null ? r.temperature.min + '–' + r.temperature.max : ''}${r.temperature.default != null ? ' default ' + r.temperature.default : ''}`);
-          let note = '📖 Read ' + r.source + ': ' + bits.join(' · ') + '. Check these against the page, then press Scan.';
+          let note = '📖 Read ' + r.source + ': ' + bits.join(' · ') + '. Verify against the page; if you also paste a code snippet, click "Scan code" to auto-wire the exact keys.';
           if ((r.conflicts || []).length) note += ' ⚠ The page contradicts itself — ' + r.conflicts.map(c => c.what + ': ' + JSON.stringify(c.a ? c.a.values : c.values) + (c.b ? ' vs ' + JSON.stringify(c.b.values) : '')).join('; ') + '. The API-reference wording was used; verify.';
-          if (r.thinkingControl) note += ` Thinking control spotted: ${r.thinkingControl.key}.`;
+          if (r.thinkingControl) note += ` Thinking control spotted: ${r.thinkingControl.key}${r.thinkingControl.key === 'clear_thinking' ? ' (note: clear_thinking is inverted from enable_thinking)' : ''}.`;
           if ((r.notes || []).length) note += ' ' + r.notes.join(' ');
           h._detectNote = note;
+          h._detectResult = null;
         }
       } catch (err) { h._detectNote = '⚠ ' + (err && err.message || err); }
       renderHopList();

@@ -47,12 +47,16 @@ function effortBlocks(text) {
 }
 
 function valuesFromWindow(win) {
-  // 1) a JSON/enum list:  "enum": ["low","high","max"]   or   Available options: low, high, max   or   [low|high|max]
+  // 1) a JSON/enum list or explicit options phrase:  "enum": ["low","high","max"], Available options: low, high, max, accepts low, high, or max
   const lists = [];
   let m = win.match(/enum[^\[]{0,20}\[([^\]]{1,200})\]/i);
   if (m) lists.push(m[1]);
-  m = win.match(/(?:available options|allowed values|possible values|options|one of|values?)\s*[:\-]?\s*([^\n.]{3,160})/i);
-  if (m) lists.push(m[1]);
+  m = win.match(/(?:available options|allowed values|possible values|valid values|options|one of|values?|accepts?|supports?)\s*[:\-]?\s*([^\n.;]{3,160})/i);
+  if (m) {
+    // Trim prose tails like "and defaults to max" or "and has no off option" so unrelated words aren't swept into the enum.
+    const clipped = m[1].split(/\b(?:and\s+(?:default|defaults|is|has|no|not|can|if|when|it|the)\b|defaults?\s+to\b|default\s*:)/i)[0];
+    if (clipped) lists.push(clipped);
+  }
   m = win.match(/\[\s*(?:"|')?(none|off|minimal|low|medium|high|xhigh|max)\b[^\]]{0,120}\]/i);
   if (m) lists.push(m[0]);
   m = win.match(/available options\s*:?\s*\n?([\s\S]{0,120})/i);
@@ -61,8 +65,8 @@ function valuesFromWindow(win) {
     const found = (l.match(WORD_RE) || []).map(w => w.toLowerCase());
     if (found.length >= 2) return uniq(found);
   }
-  // 2) a toggle row from the playground:  Low High Max   (words separated by whitespace only, 2+ in a row)
-  m = win.match(/((?:\b(?:none|off|minimal|low|medium|high|xhigh|max)\b[\s,/|•·-]*){2,})/i);
+  // 2) a prose or playground list: "low, high, or max" or "Low High Max"
+  m = win.match(/(\b(?:none|off|minimal|low|medium|high|xhigh|max)\b(?:(?:[\s,/|•·-]+(?:or|and)\s+|[\s,/|•·-]+)\b(?:none|off|minimal|low|medium|high|xhigh|max)\b)+)/i);
   if (m) return uniq((m[1].match(WORD_RE) || []).map(w => w.toLowerCase()));
   return [];
 }
