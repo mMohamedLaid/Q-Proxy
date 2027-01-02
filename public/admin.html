@@ -284,6 +284,11 @@
     background: linear-gradient(180deg, rgba(255,255,255,.025), transparent), var(--surface-2); border-bottom: 1px solid var(--border);
   }
   .provider-group-head .pname { font-family: var(--font-display); font-size: 14px; display: inline-flex; align-items: center; gap: 9px; }
+  .phead-quotas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1; min-width: 0; margin: 0 6px; }
+  .phead-chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 11px; line-height: 1.2; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--inset); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .phead-chip b { color: var(--text); font-weight: 600; }
+  .phead-chip.low { border-color: rgba(245,158,11,.45); color: #FCD34D; background: rgba(245,158,11,.08); }
+  .phead-chip.empty { border-color: rgba(248,113,113,.45); color: var(--broken); background: rgba(248,113,113,.08); }
   .sync-btn { border-radius: 6px; padding: 5px 10px; font-size: 12px; }
   .sync-api-btn { border-radius: 8px; padding: 6px 12px; font-size: 12px; margin-left: 8px; }
   .sync-api { margin: 8px 0 12px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; font-size: 12.5px; }
@@ -2735,6 +2740,7 @@
   let lastGoogleUsage = [];
   let lastKeyPools = [];
   let lastAmdPricing = {};
+  let lastAmdPointsPool = [];
   let lastOpenRouterMeta = {};
   function openrouterContextLine(model) {
     const m = lastOpenRouterMeta && lastOpenRouterMeta[model];
@@ -3024,6 +3030,63 @@
       const idx = (live && Array.isArray(live.order) && live.order.length === hops.length) ? live.order[0] : 0;
       return (hops[idx] && hops[idx].provider) || item.entry.provider;
     };
+    const renderProviderHeaderQuota = (provider) => {
+      const chips = [];
+      const chipTone = (rem, cap) => (cap > 0 && rem <= 0) ? ' empty' : (cap > 0 && rem / cap <= 0.2) ? ' low' : '';
+      const n = (v) => Number(v || 0).toLocaleString();
+      if (provider === 'literouter') {
+        const entries = Object.entries(lastLiterouterBalance || {});
+        if (entries.length) {
+          entries.forEach(([envName, b], i) => {
+            if (!b) return;
+            const parts = [];
+            let worstTone = '';
+            const check = (obj, label) => {
+              if (!obj || !(obj.limit > 0)) return;
+              const rem = Math.max(0, Number(obj.limit) - Number(obj.used || 0));
+              const t = chipTone(rem, Number(obj.limit));
+              if (t === ' empty' || (t === ' low' && worstTone !== ' empty')) worstTone = t;
+              parts.push(`<b>${n(obj.used)}</b>/${n(obj.limit)} ${label}`);
+            };
+            check(b.freeHourly, 'hr');
+            check(b.freeFourHour, '4h');
+            check(b.daily, 'day');
+            if (!parts.length) return;
+            const tag = entries.length > 1 ? `K${i + 1}: ` : '';
+            chips.push(`<span class="phead-chip${worstTone}" title="${escapeHtml(envName)} live /v1/balance">${escapeHtml(tag)}${parts.join(' · ')}</span>`);
+          });
+        }
+      } else if (provider === 'amd') {
+        const pool = lastAmdPointsPool || [];
+        pool.forEach((k, i) => {
+          const cap = Number(k.cap) || 0, used = Number(k.used) || 0, rem = Math.max(0, cap - used);
+          const tag = pool.length > 1 ? `K${i + 1}: ` : '';
+          chips.push(`<span class="phead-chip${chipTone(rem, cap)}" title="${escapeHtml(k.envName || 'AMD')} · ${Number(k.requests || 0)} req today">${escapeHtml(tag)}<b>${used.toFixed(4)}</b>/${cap.toFixed(2)} pt · ${rem.toFixed(4)} left · 4 RPM</span>`);
+        });
+      } else if (provider === 'openrouter') {
+        const p = (lastKeyPools || []).find(x => x.id === 'openrouter');
+        if (p && Array.isArray(p.keys) && p.keys.length) {
+          const used = p.keys.reduce((s, k) => s + (Number(k.used) || 0), 0);
+          const cap = p.keys.reduce((s, k) => s + (Number(k.cap) || 0), 0);
+          const rem = Math.max(0, cap - used);
+          const tip = p.keys.map((k, i) => `${k.envName || ('Key ' + (i + 1))}: ${k.used}/${k.cap}`).join('\n');
+          chips.push(`<span class="phead-chip${chipTone(rem, cap)}" title="${escapeHtml(tip)}"><b>${n(used)}</b>/${n(cap)} day · ${n(rem)} left · ${p.keys.length} key${p.keys.length === 1 ? '' : 's'}</span>`);
+        }
+      } else if (provider === 'google') {
+        const active = (lastGoogleUsage || []).filter(m => (m.keys || []).some(k => (k.tpmUsed || 0) > 0 || (k.rpdCount || 0) > 0));
+        chips.push(`<span class="phead-chip" title="Google AI Studio quotas are per model and shared across the project key">per-model caps · 1 project key${active.length ? ` · ${active.length} active` : ''}</span>`);
+      } else if (provider === 'groq') {
+        const cnt = Object.keys(lastGroqRateLimits || {}).length;
+        chips.push(`<span class="phead-chip" title="Groq enforces per-model RPM/TPM caps">per-model RPM/TPM${cnt ? ` · ${cnt} live` : ''}</span>`);
+      } else if (provider === 'nvidia' || provider === 'zai') {
+        chips.push(`<span class="phead-chip" title="No daily request cap">∞ unlimited</span>`);
+      } else if (provider === 'crowllm') {
+        chips.push(`<span class="phead-chip" title="Every non-paid CrowLLM request is verified $0 against live /api/pricing">$0 verified /api/pricing</span>`);
+      } else if (provider === 'deepseek') {
+        chips.push(`<span class="phead-chip empty" title="DeepSeek direct API has no free tier">paid-only ($0 balance)</span>`);
+      }
+      return chips.length ? `<div class="phead-quotas">${chips.join('')}</div>` : '';
+    };
     $('#providers').innerHTML = visibleProviders.map(provider => {
       const rawItems = groups[provider] || [];
       const items = sortModelItems(isAllTab ? rawItems.filter(it => !it.entry.custom || leadProviderOf(it) === provider) : rawItems);
@@ -3033,6 +3096,7 @@
       return `<div class="provider-group" data-provider="${provider}">
         <div class="provider-group-head">
           <span class="pname">${providerBadge(provider)}<span>${escapeHtml(PROVIDER_LABELS[provider] || provider)} <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></span>
+          ${renderProviderHeaderQuota(provider)}
           <span>${syncBtn}${(!isAllTab && !UNSYNCABLE.has(provider)) ? `<button type="button" class="sync-api-btn ${syncApi[provider] && syncApi[provider].open ? 'on' : ''}" data-sync-api="${provider}" title="Show the exact API call behind this check, so you can test it by hand">API call</button>` : ''}</span>
         </div>
         ${isAllTab ? '' : renderSyncApi(provider)}
@@ -3285,6 +3349,7 @@
         lastGoogleUsage = usageRes.googleUsage || [];
         lastKeyPools = usageRes.keyPools || [];
         lastAmdPricing = usageRes.amdModelPricing || {};
+        lastAmdPointsPool = usageRes.amdPointsPool || [];
         lastOpenRouterMeta = usageRes.openrouterModelMeta || {};
         lastModelsDevMeta = usageRes.modelsDevMeta || {};
         lastLiterouterMeta = usageRes.literouterLiveMeta || {};
@@ -6186,6 +6251,7 @@
     lastGoogleUsage = usageRes.googleUsage || [];
     lastKeyPools = usageRes.keyPools || [];
     lastAmdPricing = usageRes.amdModelPricing || {};
+    lastAmdPointsPool = usageRes.amdPointsPool || [];
     lastOpenRouterMeta = usageRes.openrouterModelMeta || {};
     lastModelsDevMeta = usageRes.modelsDevMeta || {};
     lastLiterouterMeta = usageRes.literouterLiveMeta || {};
