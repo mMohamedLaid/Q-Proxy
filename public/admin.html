@@ -1409,6 +1409,8 @@
   const warnOpen = (savedPrefs.warnOpen && typeof savedPrefs.warnOpen === 'object') ? Object.assign({}, savedPrefs.warnOpen) : {};   // category key -> open?
   if (typeof savedPrefs.providerTab === 'string') providerTab = savedPrefs.providerTab;
   let groupByProvider = typeof savedPrefs.groupByProvider === 'boolean' ? savedPrefs.groupByProvider : true;
+  let showBundlesInProviders = typeof savedPrefs.showBundlesInProviders === 'boolean' ? savedPrefs.showBundlesInProviders : true;
+  let lastBundleLiveOrder = {};
   let reasoningSchemas = {};
   const syncState = {};
   // Which Literouter tier groups are expanded, remembered across re-renders
@@ -2102,7 +2104,7 @@
     return plain.length ? plain[0] : null;
   }
   const expandedChains = new Set();
-  function renderChain(entry, usageIndex, showOrder, entryId, compact) {
+  function renderChain(entry, usageIndex, showOrder, entryId, compact, focusProvider) {
     const hops = flattenHops(entry);
     // find which hop was most recently actually used
     let mostRecentIdx = -1, mostRecentTime = 0;
@@ -2113,9 +2115,24 @@
         if (t > mostRecentTime) { mostRecentTime = t; mostRecentIdx = i; }
       }
     });
+    // Live reset-bump ordering (keeps each hop's original static #slot number).
+    const liveInfo = (hops.length > 1 && lastBundleLiveOrder && lastBundleLiveOrder[entryId]) || null;
+    const liveOrder = (liveInfo && Array.isArray(liveInfo.order) && liveInfo.order.length === hops.length)
+      ? liveInfo.order
+      : hops.map((_, i) => i);
+    const bumpedMap = (liveInfo && liveInfo.bumped) || {};
+    const orderChanged = liveOrder.some((v, i) => v !== i);
+    const allOrdered = liveOrder.map((origIdx, livePos) => ({ hop: hops[origIdx], origIdx, livePos, bump: bumpedMap[origIdx] || null }));
+    // When viewing a bundle inside a single provider tab, lead with that provider's hop (showing its true #slot).
+    let displayItems = allOrdered;
+    if (!compact && focusProvider && hops.length > 1) {
+      const leadIdx = allOrdered.findIndex(x => x.hop.provider === focusProvider);
+      if (leadIdx > 0) displayItems = [allOrdered[leadIdx], ...allOrdered.slice(0, leadIdx), ...allOrdered.slice(leadIdx + 1)];
+    }
     const isExpanded = expandedChains.has(entryId);
     const collapseRest = !compact && hops.length > 1;
-    const renderOne = (hop, i) => {
+    const renderOne = (meta, dispIdx) => {
+      const { hop, origIdx: i, livePos, bump } = meta;
       const u = usageFor(usageIndex, hop.provider, hop.model);
       const usageStr = USER_MODE ? '' : u ? `${u.count} ok${u.errors ? ', ' + u.errors + ' err' : ''} · ${timeAgo(u.lastUsed)}` : 'no requests yet';
       // "ran out" surfacing: expire stale skip badges so a daily quota hit
@@ -2140,7 +2157,12 @@
         const bits = `${usageStr ? `<span class="hop-usage">${usageStr}</span>` : ''}${skipBadge}${warnBadge}${renderHopKeyBreakdown(hop, `${entryId}|${i}`)}`;
         return bits.trim() ? `<div class="hop hop-compact${recent}">${bits}</div>` : '';
       }
-      const arrow = i > 0 ? '<div class="chain-arrow">↓ fallback</div>' : '';
+      const arrow = dispIdx > 0 ? `<div class="chain-arrow">↓ ${orderChanged ? 'then (live order)' : 'fallback'}</div>` : '';
+      const isFocused = Boolean(focusProvider && hop.provider === focusProvider);
+      const bumpBadge = bump
+        ? `<span class="badge rate-limited" title="Reset-bump active: ${escapeHtml(String(bump.remaining))}/${escapeHtml(String(bump.cap))} left · ${escapeHtml(String(bump.minLeft))}m awake until reset${bump.drainMin != null ? ` · ~${escapeHtml(String(bump.drainMin))}m to drain` : ''}">${orderChanged && livePos !== i ? `↻ now #${livePos + 1}` : `↻ expiring · ${escapeHtml(String(bump.minLeft))}m`}</span>`
+        : (orderChanged && livePos !== i ? `<span class="badge" title="Moved in live reset-bump order (original slot #${i + 1})">↻ now #${livePos + 1}</span>` : '');
+      const focusBadge = isFocused ? `<span class="badge active" title="Matches the current provider tab">this provider</span>` : '';
       const hKind = inferKindClient(hop);
       const hCls = classifyHopClient(hop);
       const hTierText = hCls.realMoney ? 'REAL MONEY' : (hCls.poolType === 'practically-paid' && hCls.isProtected ? 'PRACTICALLY PAID' : hCls.tier.toUpperCase());
@@ -2157,9 +2179,11 @@
         hOrPrice ? `<div class="model-meta-row"><span class="model-meta-k">Price</span><span class="model-meta-v">${escapeHtml(hOrPrice)}</span></div>` : '',
         hop.status === 'deprecated' && hop.deprecatedReason ? `<div class="model-meta-row"><span class="model-meta-k">Dep. reason</span><span class="model-meta-v" style="color:var(--broken);">${escapeHtml(hop.deprecatedReason)}</span></div>` : '',
       ].filter(Boolean).join('');
-      return `${arrow}<div class="hop${recent}">
+      return `${arrow}<div class="hop${recent}"${isFocused ? ' style="border-color:rgba(79,209,197,.45);"' : ''}>
         <div class="hop-head">
-          ${showOrder ? `<span class="hop-order">#${i + 1}</span>` : ''}
+          ${showOrder ? `<span class="hop-order" title="Original slot #${i + 1}${orderChanged ? ` · live position #${livePos + 1}` : ''}">#${i + 1}</span>` : ''}
+          ${bumpBadge}
+          ${focusBadge}
           <span class="hop-provider">${providerModelBadge(hop.provider, hop.model)}<span>${escapeHtml(PROVIDER_LABELS[hop.provider] || hop.provider)}</span></span>
           ${renderCapIcons(hop, hKind)}
           <span class="badge ${escapeHtml(hop.status || 'active')}">${escapeHtml(hop.status || 'active')}${hop.status === 'deprecated' && hop.deprecatedVerified ? ' ✓' : ''}</span>
@@ -2175,10 +2199,10 @@
         ${renderHopCard(hop)}
       </div>`;
     };
-    if (!collapseRest) return hops.map(renderOne).join('');
-    const restCount = hops.length - 1;
+    if (!collapseRest) return displayItems.map(renderOne).join('');
+    const restCount = displayItems.length - 1;
     const toggleBtn = `<button type="button" class="btn-secondary chain-more-btn" data-chain-id="${escapeHtml(entryId)}" aria-expanded="${isExpanded ? 'true' : 'false'}" style="margin-top:6px;width:100%;font-size:11px;padding:4px 8px;">${isExpanded ? `Hide ${restCount} more ▴` : `and ${restCount} more ▾`}</button>`;
-    return renderOne(hops[0], 0) + (isExpanded ? hops.slice(1).map((h, k) => renderOne(h, k + 1)).join('') : '') + toggleBtn;
+    return renderOne(displayItems[0], 0) + (isExpanded ? displayItems.slice(1).map((m, k) => renderOne(m, k + 1)).join('') : '') + toggleBtn;
   }
 
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
@@ -2749,7 +2773,7 @@
   }
   const openKeyPools = new Set();   // pools the user has expanded (kept across refreshes)
   let lastModelCards = {};
-  function renderModelCard(item) {
+  function renderModelCard(item, focusProvider) {
     const id = item.id;
     const entry = item.entry;
     const hops = flattenHops(entry);
@@ -2807,7 +2831,7 @@
       ${notesLine}
       <div class="model-tags">${tags}</div>
       ${(() => { const vb = variantBase(id, entry, hops); return vb ? `<div class="variant-line">↳ variant of <span class="copyable" data-copy="${escapeHtml(vb)}" title="Click to copy">${escapeHtml(vb)}</span> — same model, different settings</div>` : ''; })()}
-      <div class="chain${aggregate ? ' chain-stack' : ''}">${renderChain(entry, lastRenderUsageIndex, aggregate, id, !aggregate)}</div>
+      <div class="chain${aggregate ? ' chain-stack' : ''}">${renderChain(entry, lastRenderUsageIndex, aggregate, id, !aggregate, focusProvider || null)}</div>
     </div>`;
   }
 
@@ -2816,7 +2840,7 @@
       const cid = btn.getAttribute('data-chain-id');
       if (expandedChains.has(cid)) expandedChains.delete(cid);
       else expandedChains.add(cid);
-      renderModels();
+      renderProviders(currentModels, lastRenderUsageIndex);
     }));
     $$('.del-btn').forEach(btn => btn.addEventListener('click', onDeleteModel));
     $$('.test-hop-btn').forEach(btn => btn.addEventListener('click', e => { const id = btn.getAttribute('data-test'); openForm(id, currentModels[id], { testHop: Number(btn.getAttribute('data-hop')) }); }));
@@ -2893,9 +2917,16 @@
 
     const groups = {};
     filtered.forEach(item => {
-      const provider = item.entry.provider;
-      (groups[provider] = groups[provider] || []).push(item);
-      if (item.entry.custom) (groups.__custom__ = groups.__custom__ || []).push(item);
+      if (item.entry.custom) {
+        (groups.__custom__ = groups.__custom__ || []).push(item);
+        if (!showBundlesInProviders) return;
+      }
+      const provs = item.entry.custom
+        ? [...new Set(flattenHops(item.entry).map(h => h.provider).filter(Boolean))]
+        : [item.entry.provider];
+      provs.forEach(provider => {
+        (groups[provider] = groups[provider] || []).push(item);
+      });
     });
 
     // Every known provider gets a tab, even at zero models — PROVIDER_LABELS
@@ -2927,20 +2958,32 @@
     if (!tabOrder.includes(providerTab)) providerTab = '__all__';
     $('#provider-tabs').innerHTML = tabOrder.map(provider => {
       const label = provider === '__all__' ? 'All' : provider === '__custom__' ? '🗂 Custom bundles' : (PROVIDER_LABELS[provider] || provider);
-      const count = provider === '__all__' ? filtered.length : (groups[provider]?.length || 0);
+      const count = provider === '__all__'
+        ? (showBundlesInProviders ? filtered.length : filtered.filter(i => !i.entry.custom).length)
+        : (groups[provider]?.length || 0);
       return `<button type="button" class="provider-tab-btn ${providerTab === provider ? 'active' : ''}" data-provider-tab="${provider}">
         ${provider === '__all__' || provider === '__custom__' ? '' : providerBadge(provider)}${escapeHtml(label)} (${count})
       </button>`;
-    }).join('') + (providerTab === '__all__'
-      ? `<button type="button" class="cap-chip ${groupByProvider ? 'on' : ''}" id="toggle-group-provider" style="margin-left:auto;" title="Split the All tab by provider, or turn off for one flat list sorted across every provider">⊞ Group by provider</button>`
+    }).join('') + (providerTab !== '__custom__'
+      ? `<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">`
+        + (groups.__custom__ ? `<button type="button" class="cap-chip ${showBundlesInProviders ? 'on' : ''}" id="toggle-show-bundles" title="Show or hide custom bundles inside All and per-provider tabs">🗂 Show bundles</button>` : '')
+        + (providerTab === '__all__' ? `<button type="button" class="cap-chip ${groupByProvider ? 'on' : ''}" id="toggle-group-provider" title="Split the All tab by provider, or turn off for one flat list sorted across every provider">⊞ Group by provider</button>` : '')
+        + `</span>`
       : '');
     $$('.provider-tab-btn').forEach(btn => btn.addEventListener('click', e => {
       providerTab = e.currentTarget.getAttribute('data-provider-tab') || providerTab;
       renderProviders(currentModels, buildUsageIndex(lastUsageList));
     }));
+    const bundlesBtn = $('#toggle-show-bundles');
+    if (bundlesBtn) bundlesBtn.addEventListener('click', () => {
+      showBundlesInProviders = !showBundlesInProviders;
+      schedulePrefsSave();
+      renderProviders(currentModels, buildUsageIndex(lastUsageList));
+    });
     const grpBtn = $('#toggle-group-provider');
     if (grpBtn) grpBtn.addEventListener('click', () => {
       groupByProvider = !groupByProvider;
+      schedulePrefsSave();
       renderProviders(currentModels, buildUsageIndex(lastUsageList));
     });
 
@@ -2965,21 +3008,28 @@
     }
     const isAllTab = providerTab === '__all__';
     if (isAllTab && !groupByProvider) {
-      const items = sortModelItems(filtered);
+      const items = sortModelItems(showBundlesInProviders ? filtered : filtered.filter(item => !item.entry.custom));
       $('#providers').innerHTML = `<div class="provider-group" data-provider="__all__">
         <div class="provider-group-head"><span class="pname">All models <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></div>
-        <div class="model-cards">${items.map(item => renderModelCard(item)).join('')}</div>
+        <div class="model-cards">${items.map(item => renderModelCard(item, null)).join('')}</div>
       </div>`;
       bindModelCardEvents();
       applyCardCaps();
       return;
     }
     const visibleProviders = isAllTab ? order.filter(p => (groups[p]?.length || 0) > 0) : [providerTab];
+    const leadProviderOf = (item) => {
+      const hops = flattenHops(item.entry);
+      const live = (hops.length > 1 && lastBundleLiveOrder && lastBundleLiveOrder[item.id]) || null;
+      const idx = (live && Array.isArray(live.order) && live.order.length === hops.length) ? live.order[0] : 0;
+      return (hops[idx] && hops[idx].provider) || item.entry.provider;
+    };
     $('#providers').innerHTML = visibleProviders.map(provider => {
-      const items = sortModelItems(groups[provider] || []);
+      const rawItems = groups[provider] || [];
+      const items = sortModelItems(isAllTab ? rawItems.filter(it => !it.entry.custom || leadProviderOf(it) === provider) : rawItems);
       const syncOpen = syncState[provider] && !syncState[provider].loading;
       const syncBtn = (!isAllTab && !UNSYNCABLE.has(provider)) ? `<button class="sync-btn" data-provider="${escapeHtml(provider)}">${syncOpen ? 'Hide catalog' : `Browse ${escapeHtml(PROVIDER_LABELS[provider] || provider)} catalog`}</button>` : '';
-      const cards = items.length ? `<div class="model-cards">${items.map(item => renderModelCard(item)).join('')}</div>` : '';
+      const cards = items.length ? `<div class="model-cards">${items.map(item => renderModelCard(item, isAllTab ? null : provider)).join('')}</div>` : '';
       return `<div class="provider-group" data-provider="${provider}">
         <div class="provider-group-head">
           <span class="pname">${providerBadge(provider)}<span>${escapeHtml(PROVIDER_LABELS[provider] || provider)} <span style="color:var(--text-faint);font-weight:400;">(${items.length})</span></span></span>
@@ -3228,6 +3278,7 @@
       ]);
       if (usageRes) {
         lastUsageList = usageRes.providerUsage || [];
+    lastBundleLiveOrder = usageRes.bundleLiveOrder || {};
         lastProviderResets = usageRes.providerResets || {};
         lastLiterouterCapped = usageRes.literouterCappedModels || [];
         lastLiterouterPremiumPool = usageRes.literouterPremiumPool || [];
@@ -6128,6 +6179,7 @@
     modelPresets = presetsRes.presets || {};
     renderSchemaList();
     lastUsageList = usageRes.providerUsage || [];
+    lastBundleLiveOrder = usageRes.bundleLiveOrder || {};
     lastProviderResets = usageRes.providerResets || {};
     lastLiterouterCapped = usageRes.literouterCappedModels || [];
     lastLiterouterPremiumPool = usageRes.literouterPremiumPool || [];
@@ -6226,6 +6278,7 @@
       quickTab: quickUsageTab,
       providerTab,
       groupByProvider,
+      showBundlesInProviders,
       warnOpen,
       logs: { levels: [...logLevels], order: logOrder, group: logGroup, auto: $('#log-auto-refresh').checked, usersOff: [...logUsersOff] },
       uaFocus: [...uaFocus],

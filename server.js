@@ -2461,10 +2461,11 @@ function awakeMinutesLeft(now, reset, cfg) {
   return Math.max(0, (endMs - startMs - sleepMs) / 60000);
 }
 
-function applyResetBump(providers, log, estTokens = 0, hasTools = false) {
-  if (!Array.isArray(providers) || providers.length <= 1) return providers;
+function computeResetBumpOrder(providers, estTokens = 0, hasTools = false) {
+  const identity = providers.map((_, i) => i);
+  if (!Array.isArray(providers) || providers.length <= 1) return { order: identity, bumped: {} };
   const cfg = (USER_DEFAULTS && USER_DEFAULTS.global && USER_DEFAULTS.global.resetBump) || {};
-  if (cfg.enabled === false) return providers;
+  if (cfg.enabled === false) return { order: identity, bumped: {} };
   const now = new Date();
   const fallbackMin = Number.isFinite(cfg.fallbackWindowMinutes) ? cfg.fallbackWindowMinutes : 60;
   const earlyMin = Number.isFinite(cfg.earlyWindowMinutes) ? cfg.earlyWindowMinutes : 180;
@@ -2499,7 +2500,7 @@ function applyResetBump(providers, log, estTokens = 0, hasTools = false) {
       normal.push({ hop, idx });
     }
   });
-  if (!promoted.length) return providers;
+  if (!promoted.length) return { order: identity, bumped: {} };
   // Sort expiring hops by burn urgency (requests per awake minute needed to drain before reset),
   // breaking ties by chain order (a.idx - b.idx).
   promoted.sort((a, b) => {
@@ -2507,9 +2508,26 @@ function applyResetBump(providers, log, estTokens = 0, hasTools = false) {
     const urgB = b.q.remaining / Math.max(1, b.minLeft);
     return (urgB - urgA) || (a.idx - b.idx);
   });
-  const out = [...promoted.map(p => p.hop), ...normal.map(n => n.hop)];
-  if (promoted[0].idx !== 0 && typeof log === 'function') {
-    const p = promoted[0];
+  const bumped = {};
+  for (const p of promoted) {
+    bumped[p.idx] = {
+      minLeft: Math.max(0, Math.round(p.minLeft)),
+      remaining: p.q.remaining,
+      cap: p.q.cap,
+      drainMin: p.drainMin != null ? Math.round(p.drainMin) : null,
+      rpm: p.q.rpm || null,
+    };
+  }
+  return { order: [...promoted.map(p => p.idx), ...normal.map(n => n.idx)], bumped, _top: promoted[0] };
+}
+
+function applyResetBump(providers, log, estTokens = 0, hasTools = false) {
+  if (!Array.isArray(providers) || providers.length <= 1) return providers;
+  const res = computeResetBumpOrder(providers, estTokens, hasTools);
+  if (!res._top) return providers;
+  const out = res.order.map(i => providers[i]);
+  if (res._top.idx !== 0 && typeof log === 'function') {
+    const p = res._top;
     const drainNote = p.drainMin != null ? `, ~${Math.round(p.drainMin)}m to drain at ${p.q.rpm} RPM` : '';
     log('INFO', `[reset-bump] promoting ${hopLabel(p.hop)} (${Math.max(0, Math.round(p.minLeft))}m awake left, ${p.q.remaining}/${p.q.cap} left${drainNote})`);
   }
@@ -5266,8 +5284,20 @@ app.get('/admin/api/usage', requireAdmin, async (req, res) => {
     cap: OPENROUTER_DAILY_CAP
   }));
 
+  const bundleLiveOrder = {};
+  for (const [mid, entry] of Object.entries(MODEL_MAPPING)) {
+    if (!entry || !entry.fallback) continue;
+    const hops = flattenEntry(entry);
+    if (hops.length < 2) continue;
+    const res = computeResetBumpOrder(hops, 0, false);
+    if (res.order.some((v, i) => v !== i) || Object.keys(res.bumped).length) {
+      bundleLiveOrder[mid] = { order: res.order, bumped: res.bumped };
+    }
+  }
+
   res.json({
     perKeyLimits,
+    bundleLiveOrder,
     providerUsage: Object.values(providerUsage).map(({ _okLats, ...rest }) => ({ ...rest, medianLatencyMs: medianOf(_okLats) })),
     openrouter: { selfTracked: openrouterSelfTracked },
     providerQuotas: Object.keys(PROVIDER_QUOTAS).map(getProviderQuotaSnapshot),
