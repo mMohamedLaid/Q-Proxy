@@ -822,6 +822,17 @@
   #add-model-panel { background: var(--surface); border: 1px solid var(--border-strong, var(--border)); border-radius: 12px; padding: 20px; grid-column: 1 / -1; box-shadow: 0 8px 28px rgba(0,0,0,.22); }
   #add-model-panel.is-editing { border-color: rgba(79,209,197,.45); }
   .reason-setup-inner { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 10px; }
+  /* ---------- Merged Providers & Defaults ---------- */
+  .pd-prov-cell { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .pd-prov-cell .pbadge, .pd-prov-cell img { flex: 0 0 auto; }
+  .pd-chip { display: inline-block; font-family: var(--font-mono); font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid rgba(79,209,197,.32); background: rgba(79,209,197,.09); color: var(--accent); margin: 1px 3px 1px 0; }
+  .pd-chip.builtin { border-color: var(--border); background: rgba(255,255,255,.04); color: var(--text-dim); }
+  .pd-chip.warn { border-color: rgba(217,130,43,.45); background: rgba(217,130,43,.12); color: #f6ad55; }
+  .pd-muted { font-size: 11px; color: var(--text-faint); }
+  .pd-expand-row td { background: rgba(255,255,255,.022); border-top: 0; padding: 10px 12px 12px; }
+  .pd-global-bar { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; background: rgba(255,255,255,.02); margin-bottom: 12px; }
+  .pd-global-bar.has-warn { border-color: rgba(217,130,43,.45); }
+  .pd-field-warn input { border-color: rgba(217,130,43,.65) !important; color: #f6ad55 !important; }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
   .form-grid-basic { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
   .hop-adv { margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,.018); }
@@ -1230,25 +1241,18 @@
   </section>
 
   <section class="admin-only" id="providers-section" data-collapse="providers" data-collapsed-default="1">
-    <div class="section-head"><h2>Providers</h2><span class="count" id="providers-admin-count"></span></div>
-    <div class="acct-hint" style="margin-bottom:8px;">Register any OpenAI-compatible provider (self-hosted, tunneled, or a new API host) without editing <code>server.js</code>. Unknown provider names <b>fail closed</b> instead of falling back to NVIDIA NIM. Put an <b>env var name</b> (e.g. <code>MY_HOST_KEY</code>) in <code>apiKeyEnv</code> — never a raw API key.</div>
+    <div class="section-head"><h2>Providers &amp; defaults</h2><span class="count" id="providers-admin-count"></span></div>
+    <div class="acct-hint" style="margin-bottom:8px;">Register OpenAI-compatible hosts and override per-provider timeouts, RPM caps, or finish-after-disconnect. Unknown providers <b>fail closed</b> (never fall back to NVIDIA NIM). Put an <b>env var name</b> (e.g. <code>MY_HOST_KEY</code>) in <code>apiKeyEnv</code> — never a raw API key.</div>
+    <div id="defaults-body"></div>
     <div id="providers-admin-body"></div>
-    <div class="row mt8" style="gap:8px;flex-wrap:wrap;">
+    <div class="row mt8" style="gap:8px;flex-wrap:wrap;align-items:center;">
       <button type="button" class="btn-secondary" id="provider-new-btn">+ Add custom provider</button>
+      <button type="button" class="btn-primary" id="defaults-save">Save defaults</button>
+      <button type="button" class="btn-secondary" id="defaults-reset">Clear all defaults</button>
+      <span class="sync-result-note" id="defaults-status"></span>
       <span class="sync-result-note" id="providers-admin-status"></span>
     </div>
     <div id="provider-editor" hidden style="margin-top:10px;padding:12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);"></div>
-  </section>
-
-  <section class="admin-only" id="defaults-section" data-collapse="defaults" data-collapsed-default="1">
-    <div class="section-head"><h2>Defaults</h2><span class="count">used when a hop's own field is blank</span></div>
-    <div class="acct-hint" style="margin-bottom:8px;">Blank = keep the built-in value (shown in grey). A value on a single hop always wins. The <b>first row</b> (<code>*</code>) applies to any provider that has no row of its own, including ones you add later. To switch a provider's requests/min cap off, set it above the "huge" requests/min value. <b>Note:</b> Railway hard-closes requests at 15 min (and 5 min idle without keep-alive pings).</div>
-    <div id="defaults-body"></div>
-    <div class="row mt8">
-      <button type="button" class="btn-primary" id="defaults-save">Save defaults</button>
-      <button type="button" class="btn-secondary" id="defaults-reset">Clear all my values</button>
-      <span class="sync-result-note" id="defaults-status"></span>
-    </div>
   </section>
 
   <section class="admin-only" data-collapse="schemas" data-collapsed-default="1">
@@ -7402,92 +7406,187 @@
   }
   const DEF_FIELDS = [['timeoutMs', 'First-output wait', 'min'], ['idleTimeoutMs', 'Silence limit mid-reply', 'min'], ['rpm', 'Requests/min cap', 'num'], ['finishAfterDisconnect', 'Finish after disconnect', 'bool']];
   const DEF_GLOBALS = [['patientTimeoutMs', 'Patient wait (nothing else to fall back to)', 'min'], ['detachMaxMs', 'Finish-after-disconnect safety cap', 'min'], ['bigRpd', '"Huge" requests/day (counts as no limit)', 'num'], ['bigRpm', '"Huge" requests/min', 'num'], ['bigTpm', '"Huge" tokens/min', 'num']];
+  const openDefaultRows = new Set();
+  let defaultsDraft = null; // working copy of saved defaults so expanding/collapsing rows never loses unsaved edits
+  let defaultsGlobalsOpen = false;
+  function getDefaultsDraft() {
+    if (!defaultsDraft) {
+      const s = (defaultsData && defaultsData.saved) || { providers: {}, global: {} };
+      defaultsDraft = JSON.parse(JSON.stringify({ providers: s.providers || {}, global: s.global || {} }));
+    }
+    return defaultsDraft;
+  }
+  function inheritDefaultFor(prov, k) {
+    if (!defaultsData) return undefined;
+    const b = defaultsData.builtin.providers;
+    if (prov === '*') return b['*'] ? b['*'][k] : undefined;
+    return (b[prov] && b[prov][k] !== undefined) ? b[prov][k] : defaultsData.effective.providers['*'][k];
+  }
+  function fmtShortMs(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    if (n % 60000 === 0) return (n / 60000) + 'm';
+    if (n % 1000 === 0) return (n / 1000) + 's';
+    return (n / 60000).toFixed(1) + 'm';
+  }
+  function providerDefaultChips(prov) {
+    if (!defaultsData) return '';
+    const mine = (getDefaultsDraft().providers || {})[prov] || {};
+    const b = (defaultsData.builtin.providers && defaultsData.builtin.providers[prov]) || {};
+    const chips = [];
+    if (mine.timeoutMs !== undefined) chips.push(`<span class="pd-chip${Number(mine.timeoutMs) > 900000 ? ' warn' : ''}" title="Custom first-output wait${Number(mine.timeoutMs) > 900000 ? ' (exceeds Railway 15m hard cutoff)' : ''}">wait ${fmtShortMs(mine.timeoutMs)}</span>`);
+    else if (b.timeoutMs !== undefined) chips.push(`<span class="pd-chip builtin" title="Built-in first-output wait">wait ${fmtShortMs(b.timeoutMs)}</span>`);
+    if (mine.idleTimeoutMs !== undefined) chips.push(`<span class="pd-chip${Number(mine.idleTimeoutMs) > 300000 ? ' warn' : ''}" title="Custom mid-reply silence limit">idle ${fmtShortMs(mine.idleTimeoutMs)}</span>`);
+    else if (b.idleTimeoutMs !== undefined) chips.push(`<span class="pd-chip builtin" title="Built-in mid-reply silence limit">idle ${fmtShortMs(b.idleTimeoutMs)}</span>`);
+    if (mine.rpm !== undefined) chips.push(`<span class="pd-chip" title="Custom requests/min cap">rpm ${escapeHtml(String(mine.rpm))}</span>`);
+    else if (b.rpm !== undefined) chips.push(`<span class="pd-chip builtin" title="Built-in requests/min cap">rpm ${escapeHtml(String(b.rpm))}</span>`);
+    if (mine.finishAfterDisconnect !== undefined) chips.push(`<span class="pd-chip" title="Custom finish-after-disconnect">fad: ${mine.finishAfterDisconnect ? 'on' : 'off'}</span>`);
+    else if (b.finishAfterDisconnect !== undefined) chips.push(`<span class="pd-chip builtin" title="Built-in finish-after-disconnect">fad: ${b.finishAfterDisconnect ? 'on' : 'off'}</span>`);
+    return chips.length ? chips.join('') : '<span class="pd-muted">inherited</span>';
+  }
+  function renderDefaultFieldGrid(prov) {
+    const mine = (getDefaultsDraft().providers || {})[prov] || {};
+    return `<div class="form-grid" style="margin:0;">${DEF_FIELDS.map(([k, label, kind]) => {
+      const inh = inheritDefaultFor(prov, k);
+      const val = mine[k];
+      if (kind === 'bool') {
+        return `<div class="field"><label>${escapeHtml(label)}</label><select data-dp="${escapeHtml(prov)}" data-dk="${k}"><option value="" ${val === undefined ? 'selected' : ''}>${inh === true ? 'Default: on' : inh === false ? 'Default: off' : 'Auto (from basis)'}</option><option value="true" ${val === true ? 'selected' : ''}>On</option><option value="false" ${val === false ? 'selected' : ''}>Off</option></select></div>`;
+      }
+      if (kind === 'min') {
+        const isRailWarn = (k === 'timeoutMs' && Number(val || 0) > 900000) || (k === 'idleTimeoutMs' && Number(val || 0) > 300000);
+        return `<div class="field${isRailWarn ? ' pd-field-warn' : ''}"><label>${escapeHtml(label)}${k === 'timeoutMs' ? ' <span class="pd-muted">(Railway 15m max)</span>' : ''}</label>${durGroup(`data-dp="${escapeHtml(prov)}" data-dk="${k}" data-kind="min"`, val === undefined ? '' : val, inh == null ? null : inh)}${isRailWarn ? `<div style="font-size:10.5px;color:#f6ad55;margin-top:3px;">⚠ Exceeds Railway's ${k === 'timeoutMs' ? '15 min hard request' : '5 min idle'} cutoff.</div>` : ''}</div>`;
+      }
+      const ph = inh == null ? 'none' : inh;
+      return `<div class="field"><label>${escapeHtml(label)}</label><input type="number" min="1" step="1" data-dp="${escapeHtml(prov)}" data-dk="${k}" data-kind="num" value="${escapeHtml(val === undefined ? '' : String(val))}" placeholder="${escapeHtml(String(ph))}"></div>`;
+    }).join('')}</div>`;
+  }
+  function bindDefaultsInputs(root) {
+    if (!root) return;
+    $$('[data-dp]', root).forEach(el => {
+      const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(ev, () => {
+        const draft = getDefaultsDraft();
+        const prov = el.dataset.dp, k = el.dataset.dk;
+        let v = el.value;
+        if (el.tagName === 'SELECT' && !el.classList.contains('dur-unit')) {
+          if (v === '') { if (draft.providers[prov]) delete draft.providers[prov][k]; }
+          else { (draft.providers[prov] = draft.providers[prov] || {})[k] = (v === 'true'); }
+        } else if (el.dataset.kind === 'min' || el.classList.contains('dur-unit')) {
+          const numEl = el.classList.contains('dur-unit') ? el.parentElement.querySelector('[data-dp]') : el;
+          if (!numEl) return;
+          const dk = numEl.dataset.dk, dp = numEl.dataset.dp;
+          const ms = durRead(numEl);
+          if (ms === '') { if (draft.providers[dp]) delete draft.providers[dp][dk]; }
+          else { (draft.providers[dp] = draft.providers[dp] || {})[dk] = ms; }
+        } else {
+          if (v === '') { if (draft.providers[prov]) delete draft.providers[prov][k]; }
+          else { (draft.providers[prov] = draft.providers[prov] || {})[k] = Number(v); }
+        }
+        if (draft.providers[prov] && !Object.keys(draft.providers[prov]).length) delete draft.providers[prov];
+      });
+    });
+    $$('[data-dg]', root).forEach(el => {
+      const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(ev, () => {
+        const draft = getDefaultsDraft();
+        const dg = el.dataset.dg;
+        if (el.dataset.kind === 'min' || el.classList.contains('dur-unit')) {
+          const numEl = el.classList.contains('dur-unit') ? el.parentElement.querySelector('[data-dg]') : el;
+          if (!numEl) return;
+          const ms = durRead(numEl);
+          if (ms === '') delete draft.global[numEl.dataset.dg];
+          else draft.global[numEl.dataset.dg] = ms;
+        } else {
+          if (el.value === '') delete draft.global[dg];
+          else draft.global[dg] = Number(el.value);
+        }
+      });
+    });
+    $$('[data-rb]', root).forEach(el => {
+      const ev = el.dataset.rbType === 'bool' ? 'change' : 'input';
+      el.addEventListener(ev, () => {
+        const draft = getDefaultsDraft();
+        draft.global.resetBump = draft.global.resetBump || {};
+        if (el.dataset.rbType === 'bool') draft.global.resetBump[el.dataset.rb] = el.checked;
+        else if (el.value === '') delete draft.global.resetBump[el.dataset.rb];
+        else draft.global.resetBump[el.dataset.rb] = Number(el.value);
+      });
+    });
+  }
   function renderDefaults() {
     const box = $('#defaults-body'); if (!box || !defaultsData) return;
-    const d = defaultsData, saved = d.saved || { providers: {}, global: {} };
-    const names = ['*', ...(d.providers || [])];
-    const inheritFor = (prov, k) => {
-      const b = d.builtin.providers;
-      if (prov === '*') return b['*'] ? b['*'][k] : undefined;
-      return (b[prov] && b[prov][k] !== undefined) ? b[prov][k] : d.effective.providers['*'][k];
-    };
-    const cell = (prov, [k, , kind]) => {
-      const mine = (saved.providers[prov] || {})[k], inh = inheritFor(prov, k);
-      if (kind === 'bool') return `<td><select data-dp="${escapeHtml(prov)}" data-dk="${k}"><option value="" ${mine === undefined ? 'selected' : ''}>${inh === true ? 'Default: on' : inh === false ? 'Default: off' : 'Auto (from basis)'}</option><option value="true" ${mine === true ? 'selected' : ''}>On</option><option value="false" ${mine === false ? 'selected' : ''}>Off</option></select></td>`;
-      if (kind === 'min') return `<td>${durGroup(`data-dp="${escapeHtml(prov)}" data-dk="${k}" data-kind="min"`, mine === undefined ? '' : mine, inh == null ? null : inh)}</td>`;
-      const val = mine === undefined ? '' : mine;
-      const ph = inh == null ? 'none' : inh;
-      return `<td><input type="number" min="1" step="${kind === 'min' ? '0.5' : '1'}" data-dp="${escapeHtml(prov)}" data-dk="${k}" data-kind="${kind}" value="${escapeHtml(String(val))}" placeholder="${escapeHtml(String(ph))}" style="width:7.5em;"></td>`;
-    };
-    const rb = (saved.global && saved.global.resetBump) || {};
+    const d = defaultsData, draft = getDefaultsDraft(), savedG = draft.global || {};
+    const starWaitWarn = Number(((draft.providers || {})['*'] || {}).timeoutMs || 0) > 900000;
+    const rb = savedG.resetBump || {};
     const rbEnabled = rb.enabled !== false;
     const rbTz = rb.tzOffsetMinutes != null ? rb.tzOffsetMinutes : 60;
     const rbTzLbl = `UTC${rbTz >= 0 ? '+' : ''}${(rbTz / 60).toFixed(rbTz % 60 ? 1 : 0)}`;
-    const railwayWarn = Number((saved.providers['*'] || {}).timeoutMs || 0) > 900000 || Number((saved.global || {}).patientTimeoutMs || 0) > 900000
-      ? `<div class="sync-partial-note" style="margin-top:8px;">⚠ One or more waits exceed Railway's 15 min hard request cutoff — Railway will close the connection at 15 min even with keep-alive pings.</div>` : '';
-    box.innerHTML = `<div style="overflow-x:auto;"><table class="usage-table"><thead><tr><th>Provider</th>${DEF_FIELDS.map(f => `<th>${escapeHtml(f[1])}</th>`).join('')}</tr></thead><tbody>${names.map(prov => `<tr><td><b>${prov === '*' ? 'Every other / new provider' : escapeHtml(PROVIDER_LABELS[prov] || prov)}</b>${prov === '*' ? '' : `<br><code style="font-size:11px;">${escapeHtml(prov)}</code>`}</td>${DEF_FIELDS.map(f => cell(prov, f)).join('')}</tr>`).join('')}</tbody></table></div>
-      ${railwayWarn}
-      <h3 style="margin:14px 0 6px;font-size:13px;">Global</h3>
-      <div style="display:flex;gap:14px;flex-wrap:wrap;">${DEF_GLOBALS.map(([k, label, kind]) => { const mine = (saved.global || {})[k], inh = d.builtin.global[k]; return `<label style="font-size:12px;display:flex;flex-direction:column;gap:4px;">${escapeHtml(label)}${kind === 'min' ? durGroup(`data-dg="${k}" data-kind="min"`, mine === undefined ? '' : mine, inh == null ? null : inh) : `<input type="number" min="1" step="1" data-dg="${k}" data-kind="${kind}" value="${escapeHtml(String(mine === undefined ? '' : mine))}" placeholder="${escapeHtml(String(inh))}" style="width:12em;">`}</label>`; }).join('')}</div>
-      <div style="margin-top:14px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
-          <b style="font-size:12.5px;">Reset bump</b>
-          <span style="font-size:11px;color:var(--text-faint);">promote expiring daily-capped hops before reset (with sleep window subtracted)</span>
-          <label style="font-size:12px;display:flex;align-items:center;gap:5px;margin-left:auto;"><input type="checkbox" data-rb="enabled" data-rb-type="bool" ${rbEnabled ? 'checked' : ''}> Enabled</label>
+    const rbSummary = rbEnabled
+      ? `reset bump: on · ${rbTzLbl} · sleep ${String(rb.sleepStartHour != null ? rb.sleepStartHour : 1).padStart(2, '0')}–${String(rb.sleepEndHour != null ? rb.sleepEndHour : 8).padStart(2, '0')}`
+      : 'reset bump: off';
+    const gCustom = DEF_GLOBALS.filter(([k]) => savedG[k] !== undefined).length;
+    box.innerHTML = `<div class="pd-global-bar${starWaitWarn ? ' has-warn' : ''}">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <b style="font-size:12.5px;">🌐 Fallback for every other / new provider (<code>*</code>)</b>
+        <span class="pd-muted">Blank = built-in value (shown in grey). Per-provider &amp; per-hop values always win.</span>
+      </div>
+      ${renderDefaultFieldGrid('*')}
+      <details class="hop-adv" id="pd-globals-det" style="margin-top:10px;margin-bottom:0;"${defaultsGlobalsOpen ? ' open' : ''}>
+        <summary>${defaultsGlobalsOpen ? '▾' : '▸'} Global limits &amp; reset bump <span class="pd-chip builtin">${escapeHtml(rbSummary)}</span>${gCustom ? `<span class="pd-chip">${gCustom} custom</span>` : ''}</summary>
+        <div class="hop-adv-body">
+          <div style="display:flex;gap:14px;flex-wrap:wrap;">${DEF_GLOBALS.map(([k, label, kind]) => { const mine = savedG[k], inh = d.builtin.global[k]; return `<label style="font-size:12px;display:flex;flex-direction:column;gap:4px;">${escapeHtml(label)}${kind === 'min' ? durGroup(`data-dg="${k}" data-kind="min"`, mine === undefined ? '' : mine, inh == null ? null : inh) : `<input type="number" min="1" step="1" data-dg="${k}" data-kind="${kind}" value="${escapeHtml(String(mine === undefined ? '' : mine))}" placeholder="${escapeHtml(String(inh))}" style="width:12em;">`}</label>`; }).join('')}</div>
+          <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+              <b style="font-size:12.5px;">Reset bump</b>
+              <span style="font-size:11px;color:var(--text-faint);">promote expiring daily-capped hops before reset (with sleep window subtracted)</span>
+              <label style="font-size:12px;display:flex;align-items:center;gap:5px;margin-left:auto;"><input type="checkbox" data-rb="enabled" data-rb-type="bool" ${rbEnabled ? 'checked' : ''}> Enabled</label>
+            </div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;">
+              <label style="display:flex;flex-direction:column;gap:3px;">TZ offset min (${escapeHtml(rbTzLbl)})<input type="number" min="-720" max="840" step="15" data-rb="tzOffsetMinutes" value="${escapeHtml(String(rbTz))}" style="width:8em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">Sleep start hr<input type="number" min="0" max="23" step="1" data-rb="sleepStartHour" value="${escapeHtml(String(rb.sleepStartHour != null ? rb.sleepStartHour : 1))}" style="width:6.5em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">Sleep end hr<input type="number" min="0" max="23" step="1" data-rb="sleepEndHour" value="${escapeHtml(String(rb.sleepEndHour != null ? rb.sleepEndHour : 8))}" style="width:6.5em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">Fallback window (m)<input type="number" min="1" max="1440" step="5" data-rb="fallbackWindowMinutes" value="${escapeHtml(String(rb.fallbackWindowMinutes != null ? rb.fallbackWindowMinutes : 60))}" style="width:7.5em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">Early window (m)<input type="number" min="1" max="1440" step="10" data-rb="earlyWindowMinutes" value="${escapeHtml(String(rb.earlyWindowMinutes != null ? rb.earlyWindowMinutes : 180))}" style="width:7.5em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">Full-bar threshold<input type="number" min="0.05" max="1" step="0.05" data-rb="fullBarThreshold" value="${escapeHtml(String(rb.fullBarThreshold != null ? rb.fullBarThreshold : 0.75))}" style="width:7em;"></label>
+              <label style="display:flex;flex-direction:column;gap:3px;">RPM drain mult.<input type="number" min="0.5" max="20" step="0.1" data-rb="rpmDrainMultiplier" value="${escapeHtml(String(rb.rpmDrainMultiplier != null ? rb.rpmDrainMultiplier : 2.5))}" style="width:7em;"></label>
+            </div>
+          </div>
         </div>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;">
-          <label style="display:flex;flex-direction:column;gap:3px;">TZ offset min (${escapeHtml(rbTzLbl)})<input type="number" min="-720" max="840" step="15" data-rb="tzOffsetMinutes" value="${escapeHtml(String(rbTz))}" style="width:8em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">Sleep start hr<input type="number" min="0" max="23" step="1" data-rb="sleepStartHour" value="${escapeHtml(String(rb.sleepStartHour != null ? rb.sleepStartHour : 1))}" style="width:6.5em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">Sleep end hr<input type="number" min="0" max="23" step="1" data-rb="sleepEndHour" value="${escapeHtml(String(rb.sleepEndHour != null ? rb.sleepEndHour : 8))}" style="width:6.5em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">Fallback window (m)<input type="number" min="1" max="1440" step="5" data-rb="fallbackWindowMinutes" value="${escapeHtml(String(rb.fallbackWindowMinutes != null ? rb.fallbackWindowMinutes : 60))}" style="width:7.5em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">Early window (m)<input type="number" min="1" max="1440" step="10" data-rb="earlyWindowMinutes" value="${escapeHtml(String(rb.earlyWindowMinutes != null ? rb.earlyWindowMinutes : 180))}" style="width:7.5em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">Full-bar threshold<input type="number" min="0.05" max="1" step="0.05" data-rb="fullBarThreshold" value="${escapeHtml(String(rb.fullBarThreshold != null ? rb.fullBarThreshold : 0.75))}" style="width:7em;"></label>
-          <label style="display:flex;flex-direction:column;gap:3px;">RPM drain mult.<input type="number" min="0.5" max="20" step="0.1" data-rb="rpmDrainMultiplier" value="${escapeHtml(String(rb.rpmDrainMultiplier != null ? rb.rpmDrainMultiplier : 2.5))}" style="width:7em;"></label>
-        </div>
-      </div>`;
+      </details>
+    </div>`;
+    const det = $('#pd-globals-det');
+    if (det) det.addEventListener('toggle', () => {
+      defaultsGlobalsOpen = det.open;
+      const sum = det.querySelector('summary');
+      if (sum && sum.firstChild && sum.firstChild.nodeType === 3) sum.firstChild.nodeValue = `${det.open ? '▾' : '▸'} Global limits & reset bump `;
+    });
+    bindDefaultsInputs(box);
+    renderProvidersAdmin();
   }
   function collectDefaults() {
-    const out = { providers: {}, global: {} };
-    $$('#defaults-body [data-dp]').forEach(el => {
-      const prov = el.dataset.dp, k = el.dataset.dk;
-      let v = el.value;
-      if (v === '') return;
-      if (el.tagName === 'SELECT') v = v === 'true';
-      else if (el.dataset.kind === 'min') { v = durRead(el); if (v === '') return; }
-      else v = Number(v);
-      (out.providers[prov] = out.providers[prov] || {})[k] = v;
-    });
-    $$('#defaults-body [data-dg]').forEach(el => {
-      if (el.value === '') return;
-      const v = el.dataset.kind === 'min' ? durRead(el) : Number(el.value);
-      if (v === '') return;
-      out.global[el.dataset.dg] = v;
-    });
-    // Preserve existing resetBump and read the Reset bump controls so Save defaults never wipes it!
-    const prevRb = (defaultsData && defaultsData.saved && defaultsData.saved.global && defaultsData.saved.global.resetBump) || null;
-    const rbEls = $$('#defaults-body [data-rb]');
-    if (rbEls.length) {
-      const rb = prevRb ? { ...prevRb } : {};
-      rbEls.forEach(el => {
-        if (el.dataset.rbType === 'bool') rb[el.dataset.rb] = el.checked;
-        else if (el.value !== '') rb[el.dataset.rb] = Number(el.value);
-      });
-      out.global.resetBump = rb;
-    } else if (prevRb) {
-      out.global.resetBump = { ...prevRb };
-    }
+    const draft = getDefaultsDraft();
+    const out = JSON.parse(JSON.stringify({ providers: draft.providers || {}, global: draft.global || {} }));
     const prevPool = (defaultsData && defaultsData.saved && defaultsData.saved.global && defaultsData.saved.global.pool) || null;
     if (prevPool) out.global.pool = { ...prevPool };
+    for (const [p, vals] of Object.entries(out.providers)) {
+      if (!vals || !Object.keys(vals).length) delete out.providers[p];
+    }
     return out;
   }
   async function loadDefaults() {
-    try { defaultsData = await api('/admin/api/defaults'); renderDefaults(); } catch (_) { /* hop-form hints just stay empty */ }
+    try {
+      defaultsData = await api('/admin/api/defaults');
+      defaultsDraft = null;
+      renderDefaults();
+    } catch (_) { /* hop-form hints just stay empty */ }
   }
   async function saveDefaultsNow(payload, okMsg) {
     const st = $('#defaults-status'); st.textContent = 'Saving…';
     try {
       const r = await api('/admin/api/defaults', { method: 'PUT', body: payload });
-      defaultsData = r; renderDefaults();
+      defaultsData = r;
+      defaultsDraft = null;
+      renderDefaults();
       st.textContent = okMsg + (r.githubSync && r.githubSync.ok ? ' — synced to GitHub.' : r.githubSync && r.githubSync.skipped ? (r.githubSync.persistent ? ' — saved to the persistent disk.' : ' — saved here (GitHub sync is not set up, so a restart on a free host can lose it).') : ' — saved here, but the GitHub sync failed.');
     } catch (e) { st.textContent = '⚠ ' + (e.message || e); }
   }
@@ -7582,37 +7681,44 @@
     if (!body || !providersAdminData) return;
     const builtin = providersAdminData.builtin || [];
     const custom = providersAdminData.custom || [];
-    if (countEl) countEl.textContent = `${builtin.length} built-in · ${custom.length} custom`;
+    const ovCount = defaultsData ? Object.keys((getDefaultsDraft().providers || {})).filter(k => k !== '*').length : 0;
+    if (countEl) countEl.textContent = `${builtin.length} built-in · ${custom.length} custom${ovCount ? ` · ${ovCount} override${ovCount === 1 ? '' : 's'}` : ''}`;
     const keyPill = (p) => {
-      if (!p.requireKey && !p.apiKeyEnv) return '<span class="badge active">no key needed</span>';
-      if (p.hasKey) return `<span class="badge active">${escapeHtml(p.apiKeyEnv || 'key')} set</span>`;
+      if (!p.requireKey && !p.apiKeyEnv) return '<span class="badge active">no key</span>';
+      if (p.hasKey) return `<span class="badge active" title="${escapeHtml(p.apiKeyEnv || 'key')} is set">${escapeHtml(p.apiKeyEnv || 'key')}</span>`;
       return `<span class="badge warn" title="Set this environment variable on the server">${escapeHtml(p.apiKeyEnv || 'key')} missing</span>`;
     };
-    const customRows = custom.length
-      ? custom.map(p => `<tr>
-          <td><b>${escapeHtml(p.label)}</b><br><code style="font-size:11px;">${escapeHtml(p.id)}</code>${p.enabled ? '' : ' <span class="badge deprecated">disabled</span>'}${p.syncable ? '' : ' <span class="badge">no /models</span>'}</td>
-          <td><code style="font-size:11px;">${escapeHtml(p.baseUrl)}</code>${p.notes ? `<div style="font-size:11px;color:var(--text-faint);margin-top:2px;">${escapeHtml(p.notes)}</div>` : ''}</td>
-          <td>${keyPill(p)}</td>
-          <td>${p.modelCount || 0}</td>
-          <td style="white-space:nowrap;">
-            <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-edit="${escapeHtml(p.id)}">Edit</button>
-            <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-del="${escapeHtml(p.id)}">Remove</button>
-          </td>
-        </tr>`).join('')
-      : `<tr><td colspan="5" class="empty-note">No custom providers yet. Click "+ Add custom provider" to register any OpenAI-compatible host.</td></tr>`;
-    const builtinRows = builtin.map(p => `<tr>
-      <td><b>${escapeHtml(p.label)}</b><br><code style="font-size:11px;">${escapeHtml(p.id)}</code></td>
-      <td><code style="font-size:11px;">${escapeHtml(p.baseUrl)}</code></td>
-      <td>${keyPill(p)}</td>
-      <td>${p.modelCount || 0}</td>
-      <td><span class="badge">built-in</span></td>
-    </tr>`).join('');
-    body.innerHTML = `
-      <div style="font-size:12px;font-weight:600;margin-bottom:4px;">Custom OpenAI-compatible providers</div>
-      <div style="overflow-x:auto;"><table class="usage-table"><thead><tr><th>Provider</th><th>Base URL</th><th>Auth env</th><th>Hops</th><th></th></tr></thead><tbody>${customRows}</tbody></table></div>
-      <details style="margin-top:10px;"><summary style="cursor:pointer;font-size:12px;color:var(--text-faint);">Built-in providers (${builtin.length})</summary>
-        <div style="overflow-x:auto;margin-top:6px;"><table class="usage-table"><thead><tr><th>Provider</th><th>Base URL</th><th>Auth env</th><th>Hops</th><th></th></tr></thead><tbody>${builtinRows}</tbody></table></div>
-      </details>`;
+    const rowHtml = (p, isCustom) => {
+      const open = openDefaultRows.has(p.id);
+      const showSlug = String(p.label || '').toLowerCase() !== String(p.id || '').toLowerCase();
+      const row = `<tr>
+        <td><span class="pd-prov-cell">${providerBadge(p.id)}<span><b>${escapeHtml(p.label)}</b>${showSlug ? ` <code style="font-size:10.5px;color:var(--text-faint);">${escapeHtml(p.id)}</code>` : ''}${isCustom ? ' <span class="badge rate-limited">custom</span>' : ''}${isCustom && !p.enabled ? ' <span class="badge deprecated">disabled</span>' : ''}${isCustom && !p.syncable ? ' <span class="badge">no /models</span>' : ''}</span></span></td>
+        <td>${keyPill(p)}</td>
+        <td style="font-variant-numeric:tabular-nums;">${p.modelCount || 0}</td>
+        <td>${providerDefaultChips(p.id)}</td>
+        <td style="white-space:nowrap;text-align:right;">
+          <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-pd-toggle="${escapeHtml(p.id)}">${open ? '▾ Defaults' : '⚙ Defaults'}</button>
+          ${isCustom ? `<button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-edit="${escapeHtml(p.id)}">Edit host</button> <button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px;" data-cp-del="${escapeHtml(p.id)}">Remove</button>` : ''}
+        </td>
+      </tr>`;
+      const detail = open ? `<tr class="pd-expand-row"><td colspan="5">
+        <div style="font-size:11px;color:var(--text-faint);margin-bottom:8px;">Host: <code>${escapeHtml(p.baseUrl)}</code>${p.notes ? ` · ${escapeHtml(p.notes)}` : ''}</div>
+        ${renderDefaultFieldGrid(p.id)}
+      </td></tr>` : '';
+      return row + detail;
+    };
+    const allRows = [
+      ...custom.map(p => rowHtml(p, true)),
+      ...builtin.map(p => rowHtml(p, false)),
+    ].join('');
+    body.innerHTML = `<div style="overflow-x:auto;"><table class="usage-table"><thead><tr><th>Provider</th><th>Auth env</th><th>Hops</th><th>Defaults</th><th></th></tr></thead><tbody>${allRows}</tbody></table></div>`;
+    bindDefaultsInputs(body);
+    $$('[data-pd-toggle]', body).forEach(btn => btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-pd-toggle');
+      if (openDefaultRows.has(id)) openDefaultRows.delete(id);
+      else openDefaultRows.add(id);
+      renderProvidersAdmin();
+    }));
     $$('[data-cp-edit]', body).forEach(btn => btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-cp-edit');
       const found = custom.find(c => c.id === id);
@@ -7649,9 +7755,9 @@
       api('/admin/api/logos').catch(() => ({ logos: {} })),   // optional: letter badges are used when there are no logo files
       api('/admin/api/providers').catch(() => null)
     ]);
+    providerLogos = (logosRes && logosRes.logos) || {};
     applyCustomProvidersMeta(provsRes);
     renderProvidersAdmin();
-    providerLogos = (logosRes && logosRes.logos) || {};
     lastModelCards = ((await api('/admin/api/model-cards').catch(() => ({ cards: {} }))).cards) || {};
     currentModels = modelsRes.models;
     lastHopWarnings = Object.fromEntries(((warnRes && warnRes.hops) || []).map(w => [w.key, w]));
