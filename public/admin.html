@@ -1087,7 +1087,7 @@
     <div id="providers"></div>
   </section>
 
-  <section class="admin-only" id="pool-section" data-collapse="pool">
+  <section class="admin-only" id="pool-section" data-collapse="pool" data-collapsed-default="1">
     <div class="section-head"><h2>Task pools &amp; hands-off</h2><span class="count split"><span id="pool-count"></span><button type="button" class="btn-secondary" id="pool-new-btn" style="padding:3px 9px;font-size:11px;">+ New pool</button><button type="button" class="btn-secondary" id="pool-refresh-btn" style="padding:3px 9px;font-size:11px;">Refresh</button></span></div>
     <div class="acct-hint" style="margin-bottom:8px;"><b>Pools</b> (<code>strategy: "pool"</code>) pick the best healthy, eligible model for a job (coding, OCR, PDF, audio, video) using live headroom &amp; modality gates — separate from <b>Custom bundles</b> (same-model fallback chains). Newly added non-paid models auto-probe in the background and join matching pools automatically.</div>
     <div id="pool-editor" hidden style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px;background:rgba(255,255,255,.02);"></div>
@@ -1439,6 +1439,7 @@
   let showBundlesInProviders = typeof savedPrefs.showBundlesInProviders === 'boolean' ? savedPrefs.showBundlesInProviders : true;
   let lastBundleLiveOrder = {};
   let lastPoolData = null;
+  let openPoolsSet = new Set();
   let lastProbeStatus = {};
   let probePollTimer = null;
   let lastExpiringMap = {};
@@ -3039,7 +3040,7 @@
       return;
     }
 
-    const tabOrder = ['__all__', ...order, ...(groups.__custom__ ? ['__custom__'] : []), ...(groups.__pools__ ? ['__pools__'] : [])];
+    const tabOrder = ['__all__', ...order, ...(groups.__custom__ ? ['__custom__'] : []), ...(USER_MODE && groups.__pools__ ? ['__pools__'] : [])];
     if (!tabOrder.includes(providerTab)) providerTab = '__all__';
     $('#provider-tabs').innerHTML = tabOrder.map(provider => {
       const label = provider === '__all__' ? 'All' : provider === '__custom__' ? '🗂 Custom bundles' : provider === '__pools__' ? '⚡ Pools' : (PROVIDER_LABELS[provider] || provider);
@@ -3289,18 +3290,47 @@
       }).join('');
       const meta = (lastPoolData.poolMeta && lastPoolData.poolMeta[pid]) || {};
       const modTxt = Array.isArray(meta.modalities) && meta.modalities.length ? `requires: ${meta.modalities.join(', ')}` : 'generalist / text';
-      return `<div style="margin-bottom:12px;">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
-          <span style="font-weight:600;font-family:var(--font-mono);">⚡ ${escapeHtml(pid)}</span>
+      const readyCnt = rows.filter(r => r.admitted && !r.excluded).length;
+      const isOpen = openPoolsSet.has(pid);
+      return `<details class="sync-tier pool-accordion" data-pool-acc="${escapeHtml(pid)}" style="margin-bottom:8px;"${isOpen ? ' open' : ''}>
+        <summary style="cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 4px;list-style:none;">
+          <span style="font-weight:600;font-family:var(--font-mono);">▸ ⚡ ${escapeHtml(pid)}</span>
           <span class="badge active">${escapeHtml(modTxt)}</span>
-          <button type="button" class="btn-secondary pool-edit-btn" style="padding:2px 8px;font-size:11px;" data-pool-edit="${escapeHtml(pid)}">Edit pool</button>
+          <span class="badge">${readyCnt}/${rows.length} ready</span>
+          <span style="margin-left:auto;display:flex;gap:6px;">
+            <button type="button" class="btn-secondary pool-edit-btn" style="padding:2px 8px;font-size:11px;" data-pool-edit="${escapeHtml(pid)}">Edit</button>
+            <button type="button" class="btn-secondary pool-del-btn" style="padding:2px 8px;font-size:11px;" data-pool-del="${escapeHtml(pid)}">Remove</button>
+          </span>
+        </summary>
+        <div style="padding:6px 0 8px 0;">
+          ${meta.notes ? `<div style="font-size:11.5px;color:var(--text-faint);margin-bottom:6px;">${escapeHtml(meta.notes)}</div>` : ''}
+          <div style="overflow-x:auto;"><table class="usage-table" style="width:100%;"><thead><tr><th>Live</th><th>Hop</th><th>State</th><th>Score</th><th>In-flight</th><th>TPM room</th><th>Spare</th><th>Margin</th><th>EWMA</th><th>Hands off</th></tr></thead><tbody>${trs}</tbody></table></div>
         </div>
-        ${meta.notes ? `<div style="font-size:11.5px;color:var(--text-faint);margin-bottom:4px;">${escapeHtml(meta.notes)}</div>` : ''}
-        <div style="overflow-x:auto;"><table class="usage-table" style="width:100%;"><thead><tr><th>Live</th><th>Hop</th><th>State</th><th>Score</th><th>In-flight</th><th>TPM room</th><th>Spare</th><th>Margin</th><th>EWMA</th><th>Hands off</th></tr></thead><tbody>${trs}</tbody></table></div>
-      </div>`;
+      </details>`;
     }).join('');
     body.innerHTML = html;
-    $$('.pool-edit-btn', body).forEach(btn => btn.addEventListener('click', () => openPoolEditor(btn.getAttribute('data-pool-edit'))));
+    $$('[data-pool-acc]', body).forEach(det => det.addEventListener('toggle', () => {
+      const id = det.getAttribute('data-pool-acc');
+      if (det.open) openPoolsSet.add(id); else openPoolsSet.delete(id);
+    }));
+    $$('.pool-edit-btn', body).forEach(btn => btn.addEventListener('click', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const pid = btn.getAttribute('data-pool-edit');
+      openPoolsSet.add(pid);
+      openPoolEditor(pid);
+    }));
+    $$('.pool-del-btn', body).forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const pid = btn.getAttribute('data-pool-del');
+      if (!confirm(`Remove pool "${pid}"?`)) return;
+      try {
+        await api('/admin/api/models/' + encodeURIComponent(pid), { method: 'DELETE' });
+        openPoolsSet.delete(pid);
+        await loadAll();
+      } catch (err) {
+        alert('Could not remove pool: ' + err.message);
+      }
+    }));
     $$('.pool-excl-btn', body).forEach(btn => btn.addEventListener('click', async () => {
       const key = btn.getAttribute('data-pool-key');
       const excluded = btn.getAttribute('data-pool-excl') === '1';
@@ -3360,7 +3390,7 @@
     const isNew = !poolId;
     const existing = !isNew ? (currentModels[poolId] || null) : null;
     const hops = existing ? flattenHops(existing).map(h => ({ ...h })) : [];
-    const reqMods = new Set(existing && Array.isArray(existing.poolModalities) ? existing.poolModalities : (existing && Array.isArray(existing.info?.input) ? existing.info.input.filter(x => x !== 'text') : []));
+    const reqMods = new Set(existing && Array.isArray(existing.poolModalities) ? existing.poolModalities : []);
     const soloOpts = Object.entries(currentModels || {})
       .filter(([mid, e]) => e && !e.custom && !e.fallback && e.strategy !== 'pool' && (e.status || 'active') === 'active')
       .sort((a, b) => a[0].localeCompare(b[0]));

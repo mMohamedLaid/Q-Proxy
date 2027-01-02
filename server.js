@@ -6061,9 +6061,9 @@ app.get('/admin/api/pool', requireAdmin, (req, res) => {
   for (const [mid, entry] of Object.entries(MODEL_MAPPING || {})) {
     if (!entry || entry.strategy !== 'pool') continue;
     const hops = flattenEntry(entry);
-    const reqMods = Array.isArray(entry.poolModalities) && entry.poolModalities.length
-      ? entry.poolModalities
-      : (Array.isArray(entry.info?.input) ? entry.info.input.filter(x => x !== 'text') : []);
+    // Only explicit `poolModalities` defines REQUIRED modalities for a pool.
+    // Never fall back to `info.input` (e.g. worker-pool accepts images, it doesn't require them).
+    const reqMods = Array.isArray(entry.poolModalities) ? entry.poolModalities : [];
     const dec = computePoolDecision(hops, { estTokens: 1000, hasTools: reqMods.length === 0, modalities: reqMods });
     pools[mid] = dec.rows.map(({ hop, ...r }) => r);
     poolMeta[mid] = { notes: entry.notes || '', modalities: reqMods, hopCount: hops.length };
